@@ -14,7 +14,12 @@ export type FeedbackKind = "perfect" | "good" | "super" | "mega" | "noTable"
 -- What a landing turned into.
 export type LandingKind = "perfect" | "good" | "idle" | "super"
 
--- Tutorial moments (tutorial thread).
+-- Tutorial moments, fired by FruitController and read by TutorialController:
+--   boing       the player's tap launched the fruit
+--   perfect     a tap landed in the Perfect window
+--   megaBounce  Sugar Rush filled and fired a Mega Bounce
+--   legPopped   a catchable leg flew off
+--   legCaught   the player caught a flying leg
 export type PlayedKind = "boing" | "perfect" | "megaBounce" | "legPopped" | "legCaught"
 
 local ClientState = {}

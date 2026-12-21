@@ -66,6 +66,7 @@ local function makeDefault(): PlayerProfile
 		ownedFruits = {},
 		ripeness = {},
 		fruitBounces = {},
+		tutorialDone = false,
 	}
 end
 
@@ -142,6 +143,12 @@ local function sanitize(data: any): PlayerProfile
 		and data.bestHeight >= 0
 	then
 		profile.bestHeight = math.min(data.bestHeight, Config.MAX_BOUNCE_HEIGHT)
+	end
+	if typeof(data.tutorialDone) == "boolean" then
+		profile.tutorialDone = data.tutorialDone
+	else
+		-- Saved before the tutorial existed: anyone who has banked Juice knows the game.
+		profile.tutorialDone = profile.totalJuiced > 0
 	end
 	if typeof(data.upgrades) == "table" then
 		for id, def in Config.UPGRADES :: any do

@@ -72,6 +72,7 @@ local function sendState(player: Player)
 		juice = profile.juice,
 		upgrades = table.clone(profile.upgrades),
 		bestHeight = profile.bestHeight,
+		tutorialDone = profile.tutorialDone,
 		equippedFruit = profile.equippedFruit,
 		ownedFruits = table.clone(profile.ownedFruits),
 		ripeness = table.clone(profile.ripeness),

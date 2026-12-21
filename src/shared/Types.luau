@@ -19,6 +19,7 @@ export type PlayerProfile = {
 	ownedFruits: { [string]: boolean }, -- the starter is always owned, stored or not
 	ripeness: { [string]: number }, -- Ripeness level by fruit id, 0 to Fruits.MAX_RIPENESS
 	fruitBounces: { [string]: number }, -- bounces by fruit id, for mastery tiers
+	tutorialDone: boolean, -- finished or skipped the first-time tutorial
 }
 
 -- Fruit numbers the bounce uses. The Fruit Stand decides them per fruit.
@@ -52,6 +53,7 @@ export type StateSnapshot = {
 	ownedFruits: { [string]: boolean },
 	ripeness: { [string]: number },
 	fruitBounces: { [string]: number },
+	tutorialDone: boolean,
 	bounce: BounceSnapshot,
 }
 

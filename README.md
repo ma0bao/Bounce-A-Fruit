@@ -83,6 +83,7 @@ game.ReplicatedStorage.Remotes.DevCommand:FireServer("resetUpgrades")
 game.ReplicatedStorage.Remotes.DevCommand:FireServer("sugar") -- next Perfect fires a Mega Bounce
 game.ReplicatedStorage.Remotes.DevCommand:FireServer("allFruits")
 game.ReplicatedStorage.Remotes.DevCommand:FireServer("resetFruits")
+game.ReplicatedStorage.Remotes.DevCommand:FireServer("resetTutorial") -- show the tutorial again
 ```
 
 ## Structure
@@ -101,6 +102,7 @@ game.ReplicatedStorage.Remotes.DevCommand:FireServer("resetFruits")
     builds a placeholder Orchard of 12 stations.
   - `Systems/FruitStand`: builds or finds the stand, and owns every purchase
     (fruits, Ripeness, upgrades). Checks you're at the stand.
+  - `Systems/Tutorial`: saves the "tutorial done" flag (the `TutorialDone` remote).
   - `Systems/DevCheats`: Studio-only QA commands.
   - `Util/RateLimit`: per-player token buckets on every remote.
 - `src/client` → StarterPlayerScripts/Client
@@ -111,6 +113,9 @@ game.ReplicatedStorage.Remotes.DevCommand:FireServer("resetFruits")
     Played) for effects and the tutorial.
   - `Controllers/HudController`: Juice, combo, Sugar Rush meter, TAP! prompt,
     BOING button, upgrades, feedback pop-ups.
+  - `Controllers/TutorialController`: the first-time tutorial. Icon cards walk
+    a new player to a stand, then through tap, hold, a Perfect, Sugar Rush and
+    their first buy at the Fruit Stand. Shows once; Skip (tap twice) any time.
 
 ## Security posture
 

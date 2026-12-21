@@ -7,6 +7,7 @@
 --   BuyFruit(id: string)     client -> server  (at the Fruit Stand)
 --   EquipFruit(id: string)   client -> server  (anywhere, fruits you own)
 --   BuyRipeness(id: string)  client -> server  (at the Fruit Stand)
+--   TutorialDone()           client -> server  finished or skipped the tutorial
 --   StateSnapshot(snapshot)  server -> client
 
 export type RemoteName =
@@ -17,6 +18,7 @@ export type RemoteName =
 	| "BuyFruit"
 	| "EquipFruit"
 	| "BuyRipeness"
+	| "TutorialDone"
 	| "StateSnapshot"
 export type DevRemoteName = "DevCommand"
 
@@ -30,6 +32,7 @@ Remotes.NAMES = table.freeze({
 	"BuyFruit",
 	"EquipFruit",
 	"BuyRipeness",
+	"TutorialDone",
 	"StateSnapshot",
 }) :: { RemoteName }
 
