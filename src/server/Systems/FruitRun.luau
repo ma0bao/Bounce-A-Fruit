@@ -282,7 +282,7 @@ end
 
 -- Lifecycle -------------------------------------------------------------------
 
-local function onProfileLoaded(player: Player, profile: Types.PlayerProfile)
+local function onProfileLoaded(player: Player, _profile: Types.PlayerProfile)
 	local leaderstats = Instance.new("Folder")
 	leaderstats.Name = "leaderstats"
 	local juiceValue = Instance.new("IntValue")
