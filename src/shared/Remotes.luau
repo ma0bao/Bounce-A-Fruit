@@ -5,7 +5,10 @@
 --   Reslam(perfect: boolean) client -> server  tapped as the fruit lands
 --   Catch()                  client -> server  bank the pot
 --   Repair()                 client -> server  refit popped legs between runs
---   BuyUpgrade(id: string)   client -> server
+--   BuyUpgrade(id: string)   client -> server  (at the Fruit Stand)
+--   BuyFruit(id: string)     client -> server  (at the Fruit Stand)
+--   EquipFruit(id: string)   client -> server  (at the Fruit Stand, not mid-bounce)
+--   BuyRipeness(id: string)  client -> server  (at the Fruit Stand)
 --   StateSnapshot(snapshot)  server -> client
 
 export type RemoteName =
@@ -15,6 +18,9 @@ export type RemoteName =
 	| "Catch"
 	| "Repair"
 	| "BuyUpgrade"
+	| "BuyFruit"
+	| "EquipFruit"
+	| "BuyRipeness"
 	| "StateSnapshot"
 export type DevRemoteName = "DevCommand"
 
@@ -27,6 +33,9 @@ Remotes.NAMES = table.freeze({
 	"Catch",
 	"Repair",
 	"BuyUpgrade",
+	"BuyFruit",
+	"EquipFruit",
+	"BuyRipeness",
 	"StateSnapshot",
 }) :: { RemoteName }
 

@@ -15,6 +15,11 @@ export type PlayerProfile = {
 	legs: number, -- legs still on the bouncer (popped legs stay off until repaired)
 	totalJuiced: number,
 	bestHeight: number,
+	-- Fruit Stand (see shared/Fruits and Util/ShopLogic)
+	equippedFruit: string,
+	ownedFruits: { [string]: boolean }, -- the starter is always owned, stored or not
+	ripeness: { [string]: number }, -- Ripeness level by fruit id, 0 to Fruits.MAX_RIPENESS
+	fruitBounces: { [string]: number }, -- bounces by fruit id, for mastery tiers
 }
 
 -- "idle": on the table, hold Slam to start bouncing.
@@ -44,6 +49,10 @@ export type StateSnapshot = {
 	juice: number,
 	upgrades: UpgradeLevels,
 	bestHeight: number,
+	equippedFruit: string,
+	ownedFruits: { [string]: boolean },
+	ripeness: { [string]: number },
+	fruitBounces: { [string]: number },
 	run: RunSnapshot,
 }
 

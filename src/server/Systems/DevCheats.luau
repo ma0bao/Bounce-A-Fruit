@@ -5,12 +5,15 @@
 --   game.ReplicatedStorage.Remotes.DevCommand:FireServer("grant", 10000)
 --   game.ReplicatedStorage.Remotes.DevCommand:FireServer("maxUpgrades")
 --   game.ReplicatedStorage.Remotes.DevCommand:FireServer("resetUpgrades")
+--   game.ReplicatedStorage.Remotes.DevCommand:FireServer("allFruits")
+--   game.ReplicatedStorage.Remotes.DevCommand:FireServer("resetFruits")
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Net = require(ReplicatedStorage.Shared.Net)
 local FruitRun = require(script.Parent.FruitRun)
+local FruitStand = require(script.Parent.FruitStand)
 
 local MAX_GRANT = 1e12
 
@@ -32,6 +35,10 @@ local function onCommand(player: Player, command: unknown, amount: unknown)
 		FruitRun.setAllUpgrades(player, true)
 	elseif command == "resetUpgrades" then
 		FruitRun.setAllUpgrades(player, false)
+	elseif command == "allFruits" then
+		FruitStand.setAllFruits(player, true)
+	elseif command == "resetFruits" then
+		FruitStand.setAllFruits(player, false)
 	end
 end
 

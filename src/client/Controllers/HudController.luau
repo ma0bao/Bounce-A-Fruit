@@ -24,12 +24,9 @@ local CREAM = Color3.fromRGB(255, 248, 232)
 local GREEN = Color3.fromRGB(70, 200, 90)
 local GOLD = Color3.fromRGB(255, 196, 40)
 local RED = Color3.fromRGB(230, 70, 60)
-local BLUE = Color3.fromRGB(90, 120, 220)
-local GREY = Color3.fromRGB(110, 110, 125)
 
 local catchRemote: RemoteEvent
 local repairRemote: RemoteEvent
-local buyRemote: RemoteEvent
 
 local gui: ScreenGui
 local juiceLabel: TextLabel
@@ -42,7 +39,6 @@ local meterFill: Frame
 local feedbackLabel: TextLabel
 local feedbackScale: UIScale
 local hintLabel: TextLabel
-local upgradeButtons: { [string]: TextButton } = {}
 
 local feedbackToken = 0
 local bouncesForHint = 0
@@ -249,35 +245,6 @@ local function build()
 		HudController.repair()
 	end)
 
-	-- Upgrades, left middle.
-	local shop = Instance.new("Frame")
-	shop.Name = "Upgrades"
-	shop.BackgroundTransparency = 1
-	shop.AnchorPoint = Vector2.new(0, 0.5)
-	shop.Position = UDim2.new(0, 12, 0.42, 0)
-	shop.Size = UDim2.new(0.24, 0, 0.42, 0)
-	shop.Parent = gui
-	limit(shop, Vector2.new(240, 280))
-	local list = Instance.new("UIListLayout")
-	list.Padding = UDim.new(0.02, 0)
-	list.SortOrder = Enum.SortOrder.LayoutOrder
-	list.Parent = shop
-
-	for order, id in Config.UPGRADE_ORDER do
-		local b = button({
-			Name = id,
-			LayoutOrder = order,
-			Size = UDim2.fromScale(1, 0.18),
-			BackgroundColor3 = BLUE,
-			Text = id,
-			Parent = shop,
-		})
-		b.Activated:Connect(function()
-			buyRemote:FireServer(id)
-		end)
-		upgradeButtons[id] = b
-	end
-
 	-- Feedback pop-up, upper middle.
 	feedbackLabel = label({
 		Name = "Feedback",
@@ -366,21 +333,6 @@ end
 
 -- Rendering ---------------------------------------------------------------------
 
-local function describeUpgrade(id: string, level: number): string
-	if id == "LegMaterial" then
-		return RunLogic.legMaterial(level).name
-	elseif id == "Sockets" then
-		return `{RunLogic.sockets(level)} legs`
-	elseif id == "Grip" then
-		return `-{math.round(level * Config.GRIP_PER_LEVEL * 100)}% pops`
-	elseif id == "SweetSpot" then
-		return `{math.round((Config.SWEET_SPOT + level * Config.SWEET_SPOT_PER_LEVEL) * 1000)} ms`
-	elseif id == "CritChance" then
-		return `{math.round(RunLogic.critChance(level) * 100)}% crit`
-	end
-	return ""
-end
-
 local function render(snapshot: Types.StateSnapshot, previous: Types.StateSnapshot?)
 	local run = snapshot.run
 	local sockets = RunLogic.sockets(RunLogic.level(snapshot.upgrades, "Sockets"))
@@ -411,20 +363,6 @@ local function render(snapshot: Types.StateSnapshot, previous: Types.StateSnapsh
 		then `Catch! +{Format.short(math.floor(run.pot))}`
 		else "Catch!"
 	catchButton.Text = if touch then catchText else `{catchText} (E)`
-
-	for id, b in upgradeButtons do
-		local def = (Config.UPGRADES :: any)[id]
-		local level = snapshot.upgrades[id] or 0
-		local cost = RunLogic.upgradeCost(id, level)
-		local now = describeUpgrade(id, level)
-		if cost then
-			b.Text = `{def.displayName} ({now})\nNext: {Format.short(cost)}`
-			b.BackgroundColor3 = if snapshot.juice >= cost then BLUE else GREY
-		else
-			b.Text = `{def.displayName} ({now})\nMAX`
-			b.BackgroundColor3 = Color3.fromRGB(150, 110, 200)
-		end
-	end
 
 	if previous and run.banks > previous.run.banks then
 		if run.phase == "flopped" then
@@ -464,7 +402,6 @@ end
 function HudController.init()
 	catchRemote = Net.event("Catch")
 	repairRemote = Net.event("Repair")
-	buyRemote = Net.event("BuyUpgrade")
 	build()
 	ClientState.Changed:Connect(render)
 	ClientState.Feedback:Connect(onFeedback)

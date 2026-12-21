@@ -15,6 +15,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local Fruits = require(ReplicatedStorage.Shared.Fruits)
 local Signal = require(ReplicatedStorage.Shared.Util.Signal)
 local Types = require(ReplicatedStorage.Shared.Types)
 
@@ -31,7 +32,7 @@ type Session = {
 type ClaimResult = "ok" | "locked" | "future" | "error"
 
 local STORE_NAME = "PlayerData_v1"
-local CURRENT_VERSION = 2
+local CURRENT_VERSION = 3
 local LOCK_STALE_SECONDS = Config.AUTOSAVE_INTERVAL * 3
 local LOCKED_ATTEMPTS = 5
 local LOCKED_RETRY_DELAY = 4
@@ -62,6 +63,10 @@ local function makeDefault(): PlayerProfile
 		legs = Config.SOCKET_COUNTS[1],
 		totalJuiced = 0,
 		bestHeight = 0,
+		equippedFruit = Fruits.STARTER,
+		ownedFruits = {},
+		ripeness = {},
+		fruitBounces = {},
 	}
 end
 
@@ -72,6 +77,11 @@ local MIGRATIONS: { [number]: (any) -> any } = {
 	[1] = function(data)
 		data.upgrades = {}
 		data.bestPayout = nil
+		return data
+	end,
+	-- v2 -> v3: the Fruit Stand. Everyone starts with the Apple equipped;
+	-- sanitize() fills the new fields, so nothing to move.
+	[2] = function(data)
 		return data
 	end,
 }
@@ -129,6 +139,38 @@ local function sanitize(data: any): PlayerProfile
 			end
 		end
 	end
+	-- Fruit Stand: only known fruit ids, only counts, Ripeness capped.
+	if typeof(data.ownedFruits) == "table" then
+		for _, fruit in Fruits.LIST do
+			if data.ownedFruits[fruit.id] == true and fruit.id ~= Fruits.STARTER then
+				profile.ownedFruits[fruit.id] = true
+			end
+		end
+	end
+	if typeof(data.ripeness) == "table" then
+		for _, fruit in Fruits.LIST do
+			local level = data.ripeness[fruit.id]
+			if isCount(level) and level > 0 then
+				profile.ripeness[fruit.id] = math.min(level, Fruits.MAX_RIPENESS)
+			end
+		end
+	end
+	if typeof(data.fruitBounces) == "table" then
+		for _, fruit in Fruits.LIST do
+			local count = data.fruitBounces[fruit.id]
+			if isCount(count) and count > 0 then
+				profile.fruitBounces[fruit.id] = count
+			end
+		end
+	end
+	if
+		typeof(data.equippedFruit) == "string"
+		and Fruits.get(data.equippedFruit) ~= nil
+		and (data.equippedFruit == Fruits.STARTER or profile.ownedFruits[data.equippedFruit])
+	then
+		profile.equippedFruit = data.equippedFruit
+	end
+
 	local sockets = Config.SOCKET_COUNTS[math.clamp(
 		(profile.upgrades.Sockets or 0) + 1,
 		1,

@@ -50,6 +50,30 @@ and each player sees only their own fruit.
   all of it. A golden apple (5% of runs) pays 5x.
 - **Upgrades:** Grip (fewer pops), Sweet Spot, Crit Chance, Leg Sockets
   (4, 6, 8 legs) and Legs (Plastic Fork, then Plastic Spoon for higher bounces).
+  All bought at the Fruit Stand.
+
+## The Fruit Stand
+
+A striped stand behind the spawn, with a bouncing apple mascot on the roof.
+Walk up and press **F** (or tap the prompt) to shop. The pink **SHOP** button on
+the left opens it when you're close, or draws a glowing path to the stand when
+you're not, and shows a **!** when you can afford something.
+
+- **Fruits:** 12 fruits from the design doc, Apple to Starfruit. Each pays more
+  Juice per bounce and has a trick (bigger Perfect window, more Super BOINGs,
+  higher bounces, legs that never pop). Buying one equips it straight away, with
+  an unboxing celebration. Owned fruits can be equipped from anywhere.
+- **Ripeness:** each fruit levels 0 to 10 on its own, +10% Juice a level.
+- **Mastery:** each fruit counts its bounces: Shiny at 1K (+10%), Golden at
+  10K (+50%), Rainbow at 100K (+150%).
+- **Legs** and **Boosts** tabs hold the upgrades above.
+
+Prices and stats live in `src/shared/Fruits.luau` and are first guesses to tune.
+**Using the Blender stand:** import `blender/export/fruit_shop.fbx` with
+Studio's 3D Importer, anchor it, name the model `FruitStand` and put it in
+`Workspace/Map`, with its front (-Z) facing the spawn. The server then uses its
+`Shop_Counter` part (or any part named `Counter`) instead of building the
+placeholder.
 
 ## Studio QA commands
 
@@ -60,6 +84,8 @@ Bar set to Client:
 game.ReplicatedStorage.Remotes.DevCommand:FireServer("grant", 10000)
 game.ReplicatedStorage.Remotes.DevCommand:FireServer("maxUpgrades")
 game.ReplicatedStorage.Remotes.DevCommand:FireServer("resetUpgrades")
+game.ReplicatedStorage.Remotes.DevCommand:FireServer("allFruits")
+game.ReplicatedStorage.Remotes.DevCommand:FireServer("resetFruits")
 ```
 
 ## Structure
@@ -76,6 +102,8 @@ game.ReplicatedStorage.Remotes.DevCommand:FireServer("resetUpgrades")
     exists (each child Model with a Part named `Pad` is a table, its top face
     the table top), otherwise builds a placeholder Orchard of 12 waist-high
     tables.
+  - `Systems/FruitStand`: builds or finds the stand, and owns every purchase
+    (fruits, Ripeness, upgrades). Checks you're at the stand.
   - `Systems/DevCheats`: Studio-only QA commands.
   - `Util/RateLimit`: per-player token buckets on every remote.
 - `src/client` → StarterPlayerScripts/Client

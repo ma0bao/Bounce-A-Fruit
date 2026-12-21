@@ -104,6 +104,25 @@ return table.freeze({
 	TABLE_TAG = "BounceTable", -- CollectionService tag on each table's Pad
 	TABLE_USE_RANGE = 14, -- studs from a Pad's centre to use that table
 
+	-- Fruit Stand: the walk-up shop in the hub where every upgrade is bought.
+	FRUIT_STAND_TAG = "FruitStand", -- CollectionService tag on each stand's Counter part
+	FRUIT_STAND_PROMPT_RANGE = 12, -- studs; the ProximityPrompt that opens the shop
+	FRUIT_STAND_BUY_RANGE = 30, -- studs; server-side check on every purchase (lag slack)
+	-- Shop tabs. Fruits is its own tab; the rest list Config.UPGRADES ids.
+	SHOP_TABS = table.freeze({
+		table.freeze({ id = "Fruits", title = "Fruits", upgrades = table.freeze({}) :: { string } }),
+		table.freeze({
+			id = "Legs",
+			title = "Legs",
+			upgrades = table.freeze({ "LegMaterial", "Sockets", "Grip" }) :: { string },
+		}),
+		table.freeze({
+			id = "Boosts",
+			title = "Boosts",
+			upgrades = table.freeze({ "SweetSpot", "CritChance" }) :: { string },
+		}),
+	}),
+
 	-- Bouncer scale (design doc): 2-stud apple, legs reaching 4 studs across, 2.5 tall.
 	FRUIT_RADIUS = 1,
 	LEG_SPAN_RADIUS = 2,

@@ -5,7 +5,8 @@
 --   every landing can pop a leg; under MIN_LEGS the fruit flops (bank half the pot)
 --   every bounce adds to the pot; Catch banks all of it
 --   Repair refits popped legs between runs
--- Also owns Juice spending (upgrades) and the state snapshot sent to clients.
+-- Also owns the state snapshot sent to clients. Purchases live in FruitStand;
+-- the equipped fruit's stats come from ShopLogic.fruitStats.
 --
 -- Trust model: the client animates the fruit and reports input. The server
 -- times the charge itself (ChargeStart to Slam), keeps its own clock for each
@@ -20,6 +21,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage.Shared.Config)
 local Net = require(ReplicatedStorage.Shared.Net)
 local RunLogic = require(ReplicatedStorage.Shared.Util.RunLogic)
+local ShopLogic = require(ReplicatedStorage.Shared.Util.ShopLogic)
 local Types = require(ReplicatedStorage.Shared.Types)
 local PlayerData = require(script.Parent.PlayerData)
 local RateLimit = require(script.Parent.Parent.Util.RateLimit)
@@ -92,6 +94,10 @@ local function sendState(player: Player)
 		juice = profile.juice,
 		upgrades = table.clone(profile.upgrades),
 		bestHeight = profile.bestHeight,
+		equippedFruit = profile.equippedFruit,
+		ownedFruits = table.clone(profile.ownedFruits),
+		ripeness = table.clone(profile.ripeness),
+		fruitBounces = table.clone(profile.fruitBounces),
 		run = {
 			phase = run.phase,
 			legs = profile.legs,
@@ -146,8 +152,9 @@ end
 
 -- Launch one bounce: roll the crit, apply boosts, add to the pot.
 local function bounce(profile: Types.PlayerProfile, run: Run, now: number)
+	local fruit = ShopLogic.fruitStats(profile)
 	local crit = rng:NextNumber()
-		< RunLogic.critChance(RunLogic.level(profile.upgrades, "CritChance"))
+		< RunLogic.critChance(RunLogic.level(profile.upgrades, "CritChance")) + fruit.critBonus
 	local goldenBounce = RunLogic.isGoldenBounce(run.combo)
 	local height = RunLogic.bounceHeight(run.baseHeight, crit, goldenBounce)
 
@@ -158,18 +165,21 @@ local function bounce(profile: Types.PlayerProfile, run: Run, now: number)
 	run.launchedAt = now
 	run.flight = RunLogic.flightTime(height)
 	run.bounces += 1
-	run.pot += RunLogic.bounceJuice(height, run.combo, crit, run.golden)
+	run.pot += RunLogic.bounceJuice(height, run.combo, crit, run.golden) * fruit.value
+	profile.fruitBounces[fruit.id] = (profile.fruitBounces[fruit.id] or 0) + 1
 	profile.bestHeight = math.max(profile.bestHeight, height)
 end
 
 -- The fruit lands. Rolls for a popped leg; returns true if the fruit flopped.
 local function land(profile: Types.PlayerProfile, run: Run, landing: RunLogic.Landing): boolean
-	local chance = RunLogic.popChance(
-		landing,
-		run.overloadPending,
-		run.crit,
-		RunLogic.level(profile.upgrades, "Grip")
-	)
+	local chance = if ShopLogic.fruitStats(profile).noPops
+		then 0
+		else RunLogic.popChance(
+			landing,
+			run.overloadPending,
+			run.crit,
+			RunLogic.level(profile.upgrades, "Grip")
+		)
 	run.overloadPending = false
 	if profile.legs > 0 and rng:NextNumber() < chance then
 		profile.legs -= 1
@@ -245,6 +255,7 @@ local function onSlam(player: Player)
 	-- The server times the hold itself; the client never says how charged it was.
 	local charge = RunLogic.chargeFromHold(held)
 	run.baseHeight = RunLogic.slamHeight(charge, RunLogic.level(profile.upgrades, "LegMaterial"))
+		* ShopLogic.fruitStats(profile).heightMult
 	run.overloadPending = RunLogic.isOverload(charge)
 	run.combo = 0
 	bounce(profile, run, now)
@@ -278,7 +289,7 @@ local function onReslam(player: Player, perfect: unknown)
 		RunLogic.level(profile.upgrades, "SweetSpot"),
 		profile.legs,
 		sockets(profile)
-	)
+	) * ShopLogic.fruitStats(profile).sweetSpotMult
 	local result =
 		RunLogic.classifyTap(now - run.launchedAt, run.flight, sweet, Config.NETWORK_JITTER)
 	if result == "early" or result == "late" then
@@ -341,36 +352,6 @@ local function onRepair(player: Player)
 	sendState(player)
 end
 
-local function onBuyUpgrade(player: Player, id: unknown)
-	if not RateLimit.allow(player, "BuyUpgrade", 4, 4) then
-		return
-	end
-	if typeof(id) ~= "string" or #id > 32 then
-		return
-	end
-	if (Config.UPGRADES :: any)[id] == nil then
-		return
-	end
-	local profile = PlayerData.get(player)
-	if not profile then
-		return
-	end
-
-	local level = profile.upgrades[id] or 0
-	local cost = RunLogic.upgradeCost(id, level)
-	if cost == nil or profile.juice < cost then
-		sendState(player) -- resync a client that thought it could afford it
-		return
-	end
-
-	local socketsBefore = sockets(profile)
-	profile.juice -= cost
-	profile.upgrades[id] = level + 1
-	-- New sockets come with legs in them.
-	profile.legs += sockets(profile) - socketsBefore
-	sendState(player)
-end
-
 -- Lifecycle -------------------------------------------------------------------
 
 local function onProfileLoaded(player: Player, _profile: Types.PlayerProfile)
@@ -422,7 +403,6 @@ function FruitRun.init()
 	Net.event("Reslam").OnServerEvent:Connect(onReslam)
 	Net.event("Catch").OnServerEvent:Connect(onCatch)
 	Net.event("Repair").OnServerEvent:Connect(onRepair)
-	Net.event("BuyUpgrade").OnServerEvent:Connect(onBuyUpgrade)
 	PlayerData.ProfileLoaded:Connect(onProfileLoaded)
 end
 
