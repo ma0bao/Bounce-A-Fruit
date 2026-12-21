@@ -228,7 +228,7 @@ local function tryCatchLeg(screenPosition: Vector3): boolean
 	local ray = camera:ScreenPointToRay(screenPosition.X, screenPosition.Y)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Include
-	params.FilterDescendantsInstances = flyingLegs
+	params.FilterDescendantsInstances = table.clone(flyingLegs) :: { any }
 	local hit = workspace:Raycast(ray.Origin, ray.Direction * 300, params)
 	if not hit then
 		return false
