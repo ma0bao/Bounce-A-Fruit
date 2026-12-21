@@ -1,69 +1,60 @@
 --!strict
 -- Tunable gameplay values. NOTE: replicated to clients — nothing secret here,
 -- and the server never trusts a client-reported value from this file.
--- GUESS: every number below is a placeholder from the design doc v0.1
--- ("Core loop", "Combos and crits", "Leg, fruit and table upgrades"). Tune in playtests.
+-- GUESS: every number below is a placeholder from the design doc ("Core loop",
+-- "The bounce stand", "Effects", "Fun and replay"). Tune in playtests.
+-- Design rule: the players are kids, so every tap works and nothing is ever lost.
 
 return table.freeze({
 	-- Saving
 	AUTOSAVE_INTERVAL = 60, -- seconds between autosaves per player
 
-	-- Fruit (Orchard only for now)
-	FRUIT_VALUE = 1,
-	GOLDEN_CHANCE = 0.05, -- chance a run starts with a golden fruit
-	GOLDEN_MULTIPLIER = 5,
-
-	-- Slam: hold to charge, release to slam.
-	CHARGE_TIME = 1.0, -- seconds to fill the meter
-	MIN_CHARGE_HEIGHT = 0.3, -- an instant tap still bounces this fraction of max height
-	RED_ZONE = 0.85, -- charge at or above this overloads the legs
-	OVERLOAD_HEIGHT_BONUS = 1.25, -- the reward for risking the red zone
-
-	-- Bounce physics. Shared so client visuals and server timing agree.
+	-- The bounce. The fruit always hops on its stand; a tap turns the next
+	-- landing into a BOING (a big bounce that pays Juice).
 	GRAVITY = 80, -- studs/s^2
+	IDLE_HOP_HEIGHT = 1.2, -- the little hop when nobody taps
+	DWELL = 0.12, -- seconds the fruit sits squashed on the pad between hops
 	MAX_BOUNCE_HEIGHT = 120,
 
-	-- Re-slam timing, in seconds from the landing moment.
-	EARLY_WINDOW = 0.25, -- a tap this long before landing still re-slams
-	LATE_WINDOW = 0.2, -- after landing the fruit settles if nobody re-slams
-	SWEET_SPOT = 0.07, -- within this of landing is a perfect re-slam
-	SWEET_SPOT_PER_LEVEL = 0.008,
-	-- Fewer legs, smaller Sweet Spot: it scales from this fraction (no legs) to 1 (all legs).
-	SWEET_SPOT_MIN_LEG_FACTOR = 0.6,
+	-- Timing. A tap any time during a hop counts. Tapping when the ring meets
+	-- the fruit's shadow (SWEET_SPOT before landing, through the dwell) is a PERFECT.
+	SWEET_SPOT = 0.14,
+	SWEET_SPOT_PER_LEVEL = 0.01,
+	PERFECT_MULTIPLIER = 2,
 	NETWORK_JITTER = 0.15, -- server-side slack when checking client timing
 
-	-- Combos: +COMBO_STEP per perfect re-slam in a row, up to COMBO_CAP perfects (x3).
+	-- Combos: +COMBO_STEP per Perfect in a row, up to COMBO_CAP Perfects (x3).
 	COMBO_STEP = 0.1,
 	COMBO_CAP = 20,
-	-- Golden Bounce: a sky-high launch when the combo reaches these.
-	GOLDEN_BOUNCE_AT = table.freeze({ 10, 25, 50 }),
-	GOLDEN_BOUNCE_HEIGHT = 3,
 
-	-- Crits (Super Spring): rolled by the server on every bounce.
-	BASE_CRIT_CHANCE = 0.05,
-	CRIT_CHANCE_PER_LEVEL = 0.02, -- 5% up to 25% at level 10
-	CRIT_MULTIPLIER = 5, -- Juice for that bounce
-	CRIT_HEIGHT_BONUS = 1.5, -- extra-high launch
+	-- Super BOING: rolled per bounce from a seed both sides share, so the
+	-- client draws it from the start of the hop (no mid-air jumps).
+	BASE_SUPER_CHANCE = 0.05,
+	SUPER_CHANCE_PER_LEVEL = 0.02,
+	SUPER_MULTIPLIER = 5, -- Juice
+	SUPER_HEIGHT = 1.5,
 
-	-- Legs. Each landing can pop one leg; under MIN_LEGS the fruit flops.
-	MIN_LEGS = 3,
-	POP_CHANCE_PERFECT = 0,
-	POP_CHANCE_GOOD = 0.06, -- mistimed re-slam
-	POP_CHANCE_MISSED = 0.25, -- nobody re-slammed: a hard landing
-	POP_CHANCE_OVERLOAD = 0.4, -- added on the first landing after a red-zone slam
-	GRIP_PER_LEVEL = 0.07, -- each Grip level cuts pop chances by 7%
-	FLOP_KEEP_FRACTION = 0.5, -- a flop banks half the pot
-	REPAIR_COST_PER_LEG = 3, -- free if you can't afford it, so nobody gets stuck
+	-- Sugar Rush: Perfects fill the meter; full triggers a Mega Bounce.
+	SUGAR_PER_PERFECT = 0.1, -- 10 Perfects
+	MEGA_HEIGHT = 3, -- the Mega Bounce itself
+	MEGA_GRAVITY_SCALE = 0.5, -- slow-motion float on the Mega Bounce
+	MEGA_DURATION = 5, -- seconds of rush after it
+	MEGA_JUICE_MULTIPLIER = 2, -- every BOING during the rush
+
+	-- Legs pop off on a Mega Bounce landing and snap back after a moment.
+	-- Tapping a flying leg pays a bonus.
+	LEG_CATCH_WINDOW = 3,
+	LEG_CATCH_BONUS = 25, -- Juice per leg, times fruit value
 
 	LEG_MATERIALS = table.freeze({
 		table.freeze({
 			name = "Plastic Fork",
-			maxHeight = 8,
+			boingHeight = 8,
 			color = Color3.fromRGB(240, 240, 240),
 		}),
 		table.freeze({
 			name = "Plastic Spoon",
-			maxHeight = 11,
+			boingHeight = 11,
 			color = Color3.fromRGB(120, 190, 255),
 		}),
 	}),
@@ -83,7 +74,6 @@ return table.freeze({
 			baseCost = 120,
 			growth = 3,
 		}),
-		Grip = table.freeze({ displayName = "Grip", maxLevel = 10, baseCost = 40, growth = 1.35 }),
 		SweetSpot = table.freeze({
 			displayName = "Sweet Spot",
 			maxLevel = 10,
@@ -91,18 +81,18 @@ return table.freeze({
 			growth = 1.35,
 		}),
 		CritChance = table.freeze({
-			displayName = "Crit Chance",
+			displayName = "Super BOING",
 			maxLevel = 10,
 			baseCost = 80,
 			growth = 1.4,
 		}),
 	}),
-	UPGRADE_ORDER = table.freeze({ "Grip", "SweetSpot", "CritChance", "Sockets", "LegMaterial" }),
+	UPGRADE_ORDER = table.freeze({ "SweetSpot", "CritChance", "Sockets", "LegMaterial" }),
 
 	-- World. Tables are shared: anyone can use any table, and each player sees
 	-- only their own fruit.
-	TABLE_TAG = "BounceTable", -- CollectionService tag on each table's Pad
-	TABLE_USE_RANGE = 14, -- studs from a Pad's centre to use that table
+	TABLE_TAG = "BounceTable", -- CollectionService tag on each station's Pad
+	TABLE_USE_RANGE = 14, -- studs from a Pad's centre to use that station
 
 	-- Fruit Stand: the walk-up shop in the hub where every upgrade is bought.
 	FRUIT_STAND_TAG = "FruitStand", -- CollectionService tag on each stand's Counter part
@@ -114,7 +104,7 @@ return table.freeze({
 		table.freeze({
 			id = "Legs",
 			title = "Legs",
-			upgrades = table.freeze({ "LegMaterial", "Sockets", "Grip" }) :: { string },
+			upgrades = table.freeze({ "LegMaterial", "Sockets" }) :: { string },
 		}),
 		table.freeze({
 			id = "Boosts",
@@ -123,8 +113,14 @@ return table.freeze({
 		}),
 	}),
 
-	-- Bouncer scale (design doc): 2-stud apple, legs reaching 4 studs across, 2.5 tall.
+	-- Bouncer scale (design doc): 2-stud apple, legs reaching 4 studs across.
 	FRUIT_RADIUS = 1,
 	LEG_SPAN_RADIUS = 2,
-	BOUNCER_HEIGHT = 2.5,
+	LEG_DROP = 1, -- leg tips sit this far below where the legs enter the fruit
+
+	-- Bounce stand: a round squishy pad on a short pedestal (design doc).
+	-- GUESS: placeholder parts until the Blender stand model lands.
+	STAND_HEIGHT = 2.6, -- pad top above the station's Pad (3 studs off the ground)
+	STAND_RADIUS = 2.5, -- 5 studs across
+	STAND_TOP_NAME = "StandTop", -- the part the fruit stands on
 })

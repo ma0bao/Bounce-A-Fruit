@@ -14,7 +14,6 @@
 
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local TweenService = game:GetService("TweenService")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local Fruits = require(ReplicatedStorage.Shared.Fruits)
@@ -27,6 +26,7 @@ local PlayerData = require(script.Parent.PlayerData)
 local RateLimit = require(script.Parent.Parent.Util.RateLimit)
 
 local MAX_ID_LENGTH = 32
+local MASCOT_TAG = "FruitStandMascot"
 local STAND_POSITION = Vector3.new(0, 0, -34) -- behind the spawn, facing it (+Z)
 
 local FruitStand = {}
@@ -80,6 +80,8 @@ local function begin(
 		FruitRun.sendState(player) -- resync a client that thought it was close
 		return nil, nil
 	end
+	-- Pay out the hops so far with the current stats, before anything changes them.
+	FruitRun.settle(player)
 	return profile, id
 end
 
@@ -154,10 +156,7 @@ local function onBuyUpgrade(player: Player, rawId: unknown)
 	if not spend(player, profile, RunLogic.upgradeCost(id, level)) then
 		return
 	end
-	local socketsBefore = RunLogic.sockets(RunLogic.level(profile.upgrades, "Sockets"))
 	profile.upgrades[id] = level + 1
-	-- New sockets come with legs in them.
-	profile.legs += RunLogic.sockets(RunLogic.level(profile.upgrades, "Sockets")) - socketsBefore
 	FruitRun.sendState(player)
 end
 
@@ -233,13 +232,8 @@ local function buildMascot(model: Model, at: CFrame)
 	}))
 	mascot.PrimaryPart = body
 	mascot.Parent = model
-
-	-- One looping tween on the anchored body; welded parts follow.
-	TweenService:Create(
-		body,
-		TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, -1, true),
-		{ CFrame = at * CFrame.new(0, 1.2, 0) }
-	):Play()
+	-- Each client bobs it locally (ShopButtonController), so no network traffic.
+	CollectionService:AddTag(body, MASCOT_TAG)
 end
 
 local function buildPlaceholderStand(): Model
@@ -411,9 +405,17 @@ function FruitStand.start()
 		stand = built
 	end
 	assert(stand, "FruitStand missing")
-	local counter = stand:FindFirstChild("Counter", true)
-		or stand:FindFirstChild("Shop_Counter", true)
-	if counter and counter:IsA("BasePart") then
+	local counter: BasePart? = nil
+	for _, descendant in stand:GetDescendants() do
+		if
+			descendant:IsA("BasePart")
+			and (descendant.Name == "Counter" or descendant.Name == "Shop_Counter")
+		then
+			counter = descendant
+			break
+		end
+	end
+	if counter then
 		setupCounter(counter)
 	else
 		warn("[FruitStand] Map/FruitStand has no BasePart named Counter or Shop_Counter")

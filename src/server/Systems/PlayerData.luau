@@ -32,7 +32,7 @@ type Session = {
 type ClaimResult = "ok" | "locked" | "future" | "error"
 
 local STORE_NAME = "PlayerData_v1"
-local CURRENT_VERSION = 3
+local CURRENT_VERSION = 4
 local LOCK_STALE_SECONDS = Config.AUTOSAVE_INTERVAL * 3
 local LOCKED_ATTEMPTS = 5
 local LOCKED_RETRY_DELAY = 4
@@ -60,7 +60,6 @@ local function makeDefault(): PlayerProfile
 		version = CURRENT_VERSION,
 		juice = 0,
 		upgrades = {},
-		legs = Config.SOCKET_COUNTS[1],
 		totalJuiced = 0,
 		bestHeight = 0,
 		equippedFruit = Fruits.STARTER,
@@ -79,9 +78,17 @@ local MIGRATIONS: { [number]: (any) -> any } = {
 		data.bestPayout = nil
 		return data
 	end,
-	-- v2 -> v3: the Fruit Stand. Everyone starts with the Apple equipped;
-	-- sanitize() fills the new fields, so nothing to move.
+	-- v2 -> v3: tap-to-BOING. Legs are never lost now, and Grip is gone.
 	[2] = function(data)
+		data.legs = nil
+		if typeof(data.upgrades) == "table" then
+			data.upgrades.Grip = nil
+		end
+		return data
+	end,
+	-- v3 -> v4: the Fruit Stand. Everyone starts with the Apple equipped;
+	-- sanitize() fills the new fields, so nothing to move.
+	[3] = function(data)
 		return data
 	end,
 }
@@ -92,6 +99,10 @@ local function isCount(value: unknown): boolean
 		and value >= 0
 		and value < math.huge
 		and value == math.floor(value)
+end
+
+local function isAmount(value: unknown): boolean
+	return typeof(value) == "number" and value == value and value >= 0 and value < math.huge
 end
 
 -- Returns nil if the data was written by a newer server version.
@@ -118,10 +129,11 @@ end
 -- Copy only known, valid fields into a fresh profile.
 local function sanitize(data: any): PlayerProfile
 	local profile = makeDefault()
-	if isCount(data.juice) then
+	-- Juice can be fractional: payouts scale with height and fruit value.
+	if isAmount(data.juice) then
 		profile.juice = data.juice
 	end
-	if isCount(data.totalJuiced) then
+	if isAmount(data.totalJuiced) then
 		profile.totalJuiced = data.totalJuiced
 	end
 	if
@@ -170,13 +182,6 @@ local function sanitize(data: any): PlayerProfile
 	then
 		profile.equippedFruit = data.equippedFruit
 	end
-
-	local sockets = Config.SOCKET_COUNTS[math.clamp(
-		(profile.upgrades.Sockets or 0) + 1,
-		1,
-		#Config.SOCKET_COUNTS
-	)]
-	profile.legs = if isCount(data.legs) then math.min(data.legs, sockets) else sockets
 	return profile
 end
 

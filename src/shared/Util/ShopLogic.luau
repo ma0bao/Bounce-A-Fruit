@@ -5,7 +5,6 @@
 local Config = require(script.Parent.Parent.Config)
 local Fruits = require(script.Parent.Parent.Fruits)
 local Types = require(script.Parent.Parent.Types)
-local RunLogic = require(script.Parent.RunLogic)
 
 -- The fields of a profile (or a snapshot) that fruit stats depend on.
 export type FruitState = {
@@ -24,7 +23,6 @@ export type FruitStats = {
 	heightMult: number,
 	critBonus: number,
 	sweetSpotMult: number,
-	noPops: boolean,
 }
 
 local ShopLogic = {}
@@ -36,8 +34,8 @@ ShopLogic.MASTERY = table.freeze({
 	table.freeze({ name = "Rainbow" :: Mastery, bounces = 100000, bonus = 1.5 }),
 })
 
--- Fruit fields of a snapshot, tolerating a server that doesn't send them yet.
-function ShopLogic.stateOf(snapshot: Types.StateSnapshot): FruitState
+-- Fruit fields of a snapshot or profile, tolerating one without them.
+function ShopLogic.stateOf(snapshot: any): FruitState
 	local raw = snapshot :: any
 	return {
 		equippedFruit = if typeof(raw.equippedFruit) == "string"
@@ -110,7 +108,6 @@ function ShopLogic.fruitStats(state: FruitState): FruitStats
 		heightMult = fruit.heightMult,
 		critBonus = fruit.critBonus,
 		sweetSpotMult = fruit.sweetSpotMult,
-		noPops = fruit.noPops,
 	}
 end
 
@@ -130,6 +127,8 @@ export type Purchase = { kind: "upgrade" | "fruit" | "ripeness", id: string, cos
 -- or Ripeness for the equipped fruit. Nil when everything is maxed.
 -- Used by the HUD's Shop button and the tutorial's "you can buy something" nudge.
 function ShopLogic.cheapestNext(snapshot: Types.StateSnapshot): Purchase?
+	-- Required here, not at the top: RunLogic requires this module.
+	local RunLogic = require(script.Parent.RunLogic) :: any
 	local state = ShopLogic.stateOf(snapshot)
 	local best: Purchase? = nil
 	local function consider(kind: "upgrade" | "fruit" | "ripeness", id: string, cost: number?)

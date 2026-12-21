@@ -284,6 +284,21 @@ function ShopButtonController.start()
 		end
 	end)
 	Players.LocalPlayer.CharacterRemoving:Connect(clearGuide)
+
+	-- Bob the stand's mascot apple locally (the server only tags it).
+	local function bob(body: Instance)
+		if body:IsA("BasePart") then
+			TweenService:Create(
+				body,
+				TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, -1, true),
+				{ CFrame = body.CFrame * CFrame.new(0, 1.2, 0) }
+			):Play()
+		end
+	end
+	for _, body in CollectionService:GetTagged("FruitStandMascot") do
+		bob(body)
+	end
+	CollectionService:GetInstanceAddedSignal("FruitStandMascot"):Connect(bob)
 end
 
 return ShopButtonController

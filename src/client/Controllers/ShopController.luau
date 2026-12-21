@@ -64,7 +64,6 @@ local CONFETTI_COLORS = {
 local UPGRADE_LOOK: { [string]: { name: string, icon: string, color: Color3 } } = {
 	LegMaterial = { name = "Leg Rack", icon = "🍴", color = Color3.fromRGB(120, 190, 255) },
 	Sockets = { name = "More Legs!", icon = "🦵", color = Color3.fromRGB(255, 160, 80) },
-	Grip = { name = "Super Grip", icon = "🧤", color = Color3.fromRGB(90, 210, 150) },
 	SweetSpot = { name = "Perfect Ring", icon = "🎯", color = Color3.fromRGB(255, 110, 150) },
 	CritChance = {
 		name = "Super BOING Chance",
@@ -88,7 +87,7 @@ local SOUNDS: { [string]: string } = {
 -- Fruits further than this past the cheapest one you don't own are a mystery.
 local MYSTERY_AHEAD = 2
 local CLOSE_SLACK = 8 -- studs beyond the prompt range before the shop closes itself
-local REFUSED_AFTER = 1 -- seconds without a change before a request counts as refused
+local REFUSED_AFTER = 2.5 -- seconds without a change before a request counts as refused
 
 -- State -------------------------------------------------------------------------
 
@@ -310,12 +309,7 @@ end
 
 -- The fruit fields of a snapshot, with fallbacks if a field hasn't arrived yet.
 local function fruitState(snapshot: Types.StateSnapshot): ShopLogic.FruitState
-	return {
-		equippedFruit = snapshot.equippedFruit or Fruits.STARTER,
-		ownedFruits = snapshot.ownedFruits or {},
-		ripeness = snapshot.ripeness or {},
-		fruitBounces = snapshot.fruitBounces or {},
-	}
+	return ShopLogic.stateOf(snapshot)
 end
 
 local function describeUpgrade(id: string, level: number): string
@@ -323,18 +317,15 @@ local function describeUpgrade(id: string, level: number): string
 		return RunLogic.legMaterial(level).name
 	elseif id == "Sockets" then
 		return `{RunLogic.sockets(level)} legs`
-	elseif id == "Grip" then
-		if level <= 0 then
-			return "Normal grip"
-		end
-		return `{math.round(level * Config.GRIP_PER_LEVEL * 100)}% fewer pops`
 	elseif id == "SweetSpot" then
 		if level <= 0 then
 			return "Normal ring"
 		end
 		return `{math.round(level * Config.SWEET_SPOT_PER_LEVEL / Config.SWEET_SPOT * 100)}% bigger ring`
 	elseif id == "CritChance" then
-		return `{math.round(RunLogic.critChance(level) * 100)}% Super BOING`
+		return `{math.round(
+			(Config.BASE_SUPER_CHANCE + level * Config.SUPER_CHANCE_PER_LEVEL) * 100
+		)}% Super BOING`
 	end
 	return ""
 end
@@ -653,8 +644,15 @@ end
 
 local function stepPreviews(dt: number)
 	spin += dt * 1.3
-	for _, preview in previews do
-		preview.model:PivotTo(CFrame.Angles(0, spin + preview.offset, 0))
+	for viewport, preview in previews do
+		-- Only spin what can be seen (the Fruits tab, details or the unboxing).
+		if viewport.Visible and viewport:FindFirstAncestorWhichIsA("GuiObject") ~= nil then
+			local page = pages.Fruits
+			local onHiddenPage = page ~= nil and not page.Visible and viewport:IsDescendantOf(page)
+			if not onHiddenPage then
+				preview.model:PivotTo(CFrame.Angles(0, spin + preview.offset, 0))
+			end
+		end
 	end
 end
 
