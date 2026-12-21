@@ -50,7 +50,7 @@ return table.freeze({
 		table.freeze({
 			name = "Plastic Fork",
 			boingHeight = 8,
-			color = Color3.fromRGB(240, 240, 240),
+			color = Color3.fromRGB(35, 35, 40), -- black plastic, like the clip
 		}),
 		table.freeze({
 			name = "Plastic Spoon",

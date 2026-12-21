@@ -27,13 +27,17 @@ local Types = require(ReplicatedStorage.Shared.Types)
 local ClientState = require(script.Parent.Parent.ClientState)
 
 -- Plastic cutlery legs: the tines (or spoon bowl) are stuck into the fruit and
--- the flat handle stands on the table. A handle flexes in one smooth bow.
+-- the flat handle stands on the table. Handles stay straight; on landing they
+-- bend a little and the feet slide outwards.
 -- GUESS: built from parts until the Blender fork meshes are imported.
 local HANDLE_WIDTH = 0.2
 local HANDLE_THICKNESS = 0.06
 local HANDLE_SEGMENTS = 5 -- pieces along the handle, so it can bow smoothly
-local HEAD_LENGTH = 0.45 -- the wide part between handle and tines, outside the fruit
+local HEAD_LENGTH = 0.8 -- wide plate plus a narrower neck, between tines and handle
+local HEAD_PLATE = 0.5 -- of HEAD_LENGTH, the full-width part; the rest tapers
 local HEAD_WIDTH = 0.42
+local NECK_WIDTH = 0.28
+local MAX_BOW = 0.04 -- the handle bends at most this much; the feet slide for the rest
 local TINE_COUNT = 4
 local TINE_LENGTH = 0.5 -- mostly hidden inside the fruit
 local TINE_WIDTH = 0.06
@@ -70,7 +74,7 @@ local RING_PIXELS_PER_STUD = 40
 local RING_THICKNESS = 0.3 -- studs
 -- One fork (or spoon) leg: a head and tines at the fruit, and a handle made of
 -- segments from the head to the table.
-type Fork = { head: Part, tines: { Part }, handle: { Part }, all: { Part } }
+type Fork = { head: Part, neck: Part, tines: { Part }, handle: { Part }, all: { Part } }
 local forks: { Fork } = {}
 local flyingLegs: { BasePart } = {}
 -- How each popped leg floats: it bursts out of the fruit, then bobs in the air
@@ -141,9 +145,12 @@ local function legLength(): number
 	return (tip - root).Magnitude
 end
 
--- The handle alone (the head takes the first HEAD_LENGTH).
+-- How much of the tines shows outside the fruit, so the legs read as forks.
+local TINES_SHOWING = 0.5
+
+-- The handle alone (the showing tines and the head take the first part).
 local function handleLength(): number
-	return legLength() - HEAD_LENGTH
+	return legLength() - TINE_LENGTH * TINES_SHOWING - HEAD_LENGTH
 end
 
 -- How hard the legs squish when the fruit lands from this hop height.
@@ -246,23 +253,26 @@ local function buildFork(name: string, color: Color3, spoon: boolean, parent: In
 			Parent = parent,
 		})
 	end
-	local fork: Fork = { head = nil :: any, tines = {}, handle = {}, all = {} }
+	local fork: Fork = { head = nil :: any, neck = nil :: any, tines = {}, handle = {}, all = {} }
 	if spoon then
 		fork.head = piece(`{name}Bowl`, SPOON_BOWL)
 		local bowlMesh = Instance.new("SpecialMesh")
 		bowlMesh.MeshType = Enum.MeshType.Sphere
 		bowlMesh.Parent = fork.head
 	else
-		fork.head = piece(`{name}Head`, Vector3.new(HEAD_WIDTH, HANDLE_THICKNESS, HEAD_LENGTH))
+		fork.head = piece(`{name}Head`, Vector3.new(HEAD_WIDTH, HANDLE_THICKNESS, HEAD_PLATE))
 		for t = 1, TINE_COUNT do
 			fork.tines[t] =
 				piece(`{name}Tine{t}`, Vector3.new(TINE_WIDTH, HANDLE_THICKNESS, TINE_LENGTH))
 		end
 	end
+	fork.neck =
+		piece(`{name}Neck`, Vector3.new(NECK_WIDTH, HANDLE_THICKNESS, HEAD_LENGTH - HEAD_PLATE))
 	for k = 1, HANDLE_SEGMENTS do
 		fork.handle[k] = piece(`{name}Handle{k}`, Vector3.new(HANDLE_WIDTH, HANDLE_THICKNESS, 0.1))
 	end
 	table.insert(fork.all, fork.head)
+	table.insert(fork.all, fork.neck)
 	for _, part in fork.tines do
 		table.insert(fork.all, part)
 	end
@@ -298,16 +308,19 @@ local function placeHead(
 	parts: { BasePart },
 	cframes: { CFrame }
 ): Vector3
+	local plateEnd = root + outward * HEAD_PLATE
 	local neck = root + outward * HEAD_LENGTH
-	local headFrame = CFrame.lookAt((root + neck) / 2, neck, up)
+	local headFrame = CFrame.lookAt((root + plateEnd) / 2, plateEnd, up)
 	table.insert(parts, fork.head)
 	table.insert(cframes, headFrame)
+	table.insert(parts, fork.neck)
+	table.insert(cframes, CFrame.lookAt((plateEnd + neck) / 2, neck, up))
 	local spacing = (HEAD_WIDTH - TINE_WIDTH) / math.max(TINE_COUNT - 1, 1)
 	for t, tine in fork.tines do
 		local x = -HEAD_WIDTH / 2 + TINE_WIDTH / 2 + (t - 1) * spacing
 		table.insert(parts, tine)
 		-- Tines run from the head back into the fruit.
-		table.insert(cframes, headFrame * CFrame.new(x, 0, HEAD_LENGTH / 2 + TINE_LENGTH / 2))
+		table.insert(cframes, headFrame * CFrame.new(x, 0, HEAD_PLATE / 2 + TINE_LENGTH / 2))
 	end
 	return neck
 end
@@ -463,7 +476,20 @@ local function restoreStand()
 	table.clear(standParts)
 end
 
+-- The server takes about one StartBounce a second, so quick table hops wait
+-- here (the fruit stands still) instead of being dropped by its rate limit.
+local START_INTERVAL = 1.1
+local lastStartSent = -math.huge
+local startDueAt = 0 -- > 0 while a start is waiting
+
 local function startChain(now: number)
+	if now - lastStartSent < START_INTERVAL then
+		running = false
+		startDueAt = lastStartSent + START_INTERVAL
+		return
+	end
+	lastStartSent = now
+	startDueAt = 0
 	running = true
 	launchedAt = now
 	queuedTap = nil
@@ -616,6 +642,9 @@ end
 local function tap(now: number, allowPerfect: boolean): boolean
 	if not running then
 		updateTable(now)
+		if startDueAt > 0 and currentPad then
+			return false -- about to start; the fruit is getting ready
+		end
 		if not running then
 			ClientState.Feedback:Fire("noTable")
 			return false
@@ -692,15 +721,22 @@ local function drawLegs(pose: CFrame, planted: boolean, flex: number)
 			face = Vector3.new(0, 1, 0)
 		end
 		face = face.Unit
-		local neck = placeHead(fork, root, restAxis, face, legList, legCFrames)
+		local headStart = root + restAxis * (TINE_LENGTH * TINES_SHOWING)
+		local neck = placeHead(fork, headStart, restAxis, face, legList, legCFrames)
 
-		local tipPos = pose * tipLocal
-		if not planted then
-			-- In the air the handle springs back out, wobbling a little.
-			tipPos = neck + (tipPos - neck) * (1 - 0.3 * flex)
-		end
+		-- Straight at rest and in the air (a tiny wobble right after push-off).
+		local tipPos = neck + restAxis * length * (1 - 0.01 * flex)
 		if planted or tipPos.Y < tipFloor then
-			tipPos = Vector3.new(tipPos.X, tipFloor, tipPos.Z)
+			-- On the table: the handle bends only a little and the foot slides
+			-- outwards for the rest, so the fruit can still dip.
+			local drop = neck.Y - tipFloor
+			local chord = length
+				* (1 - MAX_BOW * math.clamp((1 - drop / (length * -restAxis.Y)) * 4, 0, 1))
+			chord = math.max(chord, drop + 1e-3)
+			local flat = restAxis * Vector3.new(1, 0, 1)
+			flat = if flat.Magnitude > 1e-3 then flat.Unit else outward
+			local reach = math.sqrt(math.max(0, chord * chord - drop * drop))
+			tipPos = Vector3.new(neck.X, tipFloor, neck.Z) + flat * reach
 		end
 		local span = tipPos - neck
 		local dist = span.Magnitude
@@ -787,27 +823,47 @@ local function drawRing(now: number, t: number, flight: number)
 end
 
 -- Pull the camera back at a table so the player's own character doesn't hide
--- the fruit, and further during a Mega Bounce so the big hop stays on screen.
+-- the fruit, and further for big hops so the fruit stays on screen. The zoom
+-- is pinned (min = max) for a moment so it moves both out and back in, then
+-- the player may zoom out further again.
 local TABLE_ZOOM = 18
-local MEGA_ZOOM = 42
+local ZOOM_PER_STUD = 1.3 -- camera distance per stud of hop height
+local ZOOM_STEP = 8 -- only re-frame in steps, so the camera doesn't creep
+local MAX_ZOOM = 128 -- Roblox's default maximum
+local ZOOM_PIN_TIME = 0.35
 local shownZoom: number? = nil
+local unpinAt = 0
 local function frameCamera(now: number)
 	local player = Players.LocalPlayer
 	local want: number? = nil
 	if currentPad and running then
-		want = if now < ClientState.megaUntil or hopState.mega then MEGA_ZOOM else TABLE_ZOOM
+		local big = if now < ClientState.megaUntil or hopState.mega then hopState.height else 0
+		want = math.max(TABLE_ZOOM, math.ceil(big * ZOOM_PER_STUD / ZOOM_STEP) * ZOOM_STEP)
+		want = math.min(want :: number, MAX_ZOOM)
 	end
-	if want == shownZoom then
-		return
+	if want ~= shownZoom then
+		shownZoom = want
+		if want then
+			player.CameraMinZoomDistance = want
+			player.CameraMaxZoomDistance = want
+			unpinAt = now + ZOOM_PIN_TIME
+		else
+			player.CameraMinZoomDistance = 0.5 -- Roblox's default
+			player.CameraMaxZoomDistance = MAX_ZOOM
+			unpinAt = 0
+		end
+	elseif unpinAt > 0 and now >= unpinAt then
+		unpinAt = 0
+		player.CameraMaxZoomDistance = MAX_ZOOM
 	end
-	shownZoom = want
-	player.CameraMinZoomDistance = want or 0.5 -- 0.5 is Roblox's default
-	player.CameraMaxZoomDistance = math.max(player.CameraMaxZoomDistance, want or 0)
 end
 
 local function draw(now: number, dt: number)
 	drawFlyingLegs(now)
 	frameCamera(now)
+	if startDueAt > 0 and now >= startDueAt and currentPad then
+		startChain(now)
+	end
 	if now - lastTableCheck >= TABLE_CHECK_INTERVAL then
 		lastTableCheck = now
 		updateTable(now)
