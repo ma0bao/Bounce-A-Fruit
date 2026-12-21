@@ -37,7 +37,7 @@ local HEAD_LENGTH = 0.8 -- wide plate plus a narrower neck, between tines and ha
 local HEAD_PLATE = 0.5 -- of HEAD_LENGTH, the full-width part; the rest tapers
 local HEAD_WIDTH = 0.42
 local NECK_WIDTH = 0.28
-local MAX_BOW = 0.04 -- the handle bends at most this much; the feet slide for the rest
+local MAX_BOW = 0.003 -- the handle bends at most this much; the feet slide for the rest
 local TINE_COUNT = 4
 local TINE_LENGTH = 0.5 -- mostly hidden inside the fruit
 local TINE_WIDTH = 0.06
@@ -160,7 +160,7 @@ end
 
 -- How far the fruit sinks when the legs are fully squished.
 local function legSquishDepth(): number
-	return 0.45 * (centerHeight() - 0.5 * R - TIP_CLEARANCE) -- keeps the fruit off the pad
+	return 0.3 * (centerHeight() - 0.5 * R - TIP_CLEARANCE) -- keeps the feet on the table
 end
 
 local function fruitPosition(): Vector3
@@ -827,7 +827,7 @@ end
 -- is pinned (min = max) for a moment so it moves both out and back in, then
 -- the player may zoom out further again.
 local TABLE_ZOOM = 18
-local ZOOM_PER_STUD = 1.3 -- camera distance per stud of hop height
+local ZOOM_PER_STUD = 1.8 -- camera distance per stud of hop height
 local ZOOM_STEP = 8 -- only re-frame in steps, so the camera doesn't creep
 local MAX_ZOOM = 128 -- Roblox's default maximum
 local ZOOM_PIN_TIME = 0.35
