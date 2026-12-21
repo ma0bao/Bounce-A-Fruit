@@ -148,7 +148,8 @@ local function updateTilt()
 		tilt = CFrame.identity
 		return
 	end
-	local axis = Vector3.yAxis:Cross(lean.Unit)
+	local up = Vector3.new(0, 1, 0)
+	local axis = up:Cross(lean.Unit)
 	tilt = CFrame.fromAxisAngle(axis, -0.12 * missing / slotCount)
 end
 
