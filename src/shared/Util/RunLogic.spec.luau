@@ -5,94 +5,92 @@ return function()
 	local Config = require(script.Parent.Parent.Config)
 	local RunLogic = require(script.Parent.RunLogic)
 
-	describe("slamHeight", function()
-		it("grows with charge", function()
-			expect(RunLogic.slamHeight(0.5, 0) > RunLogic.slamHeight(0.1, 0)).to.equal(true)
+	local apple = RunLogic.fruitStats(nil)
+
+	local function freshState()
+		return { hop = 0, height = Config.IDLE_HOP_HEIGHT, mega = false, combo = 0, sugar = 0 }
+	end
+
+	describe("nextHop", function()
+		it("idle-hops and pays nothing without a tap", function()
+			local state = freshState()
+			local outcome = RunLogic.nextHop(state, nil, 1, 0, 0, apple, false)
+			expect(outcome.kind).to.equal("idle")
+			expect(outcome.juice).to.equal(0)
+			expect(state.height).to.equal(Config.IDLE_HOP_HEIGHT)
 		end)
 
-		it("still bounces on an instant tap", function()
-			expect(RunLogic.slamHeight(0, 0) > 0).to.equal(true)
+		it("BOINGs and pays on any tap", function()
+			local outcome = RunLogic.nextHop(freshState(), false, 1, 0, 0, apple, false)
+			expect(outcome.kind).to.equal("boing")
+			expect(outcome.juice > 0).to.equal(true)
 		end)
 
-		it("rewards the red zone", function()
-			local justBelow = RunLogic.slamHeight(Config.RED_ZONE - 0.01, 0)
-			expect(RunLogic.slamHeight(Config.RED_ZONE, 0) > justBelow * 1.1).to.equal(true)
+		it("pays a Perfect more than a Good", function()
+			local good = RunLogic.nextHop(freshState(), false, 1, 0, 0, apple, false)
+			local perfect = RunLogic.nextHop(freshState(), true, 1, 0, 0, apple, false)
+			if good.super == perfect.super then
+				expect(perfect.juice > good.juice).to.equal(true)
+			end
 		end)
 
-		it("reaches about 8 studs for the starter build", function()
-			expect(RunLogic.slamHeight(Config.RED_ZONE - 0.001, 0) <= 8).to.equal(true)
+		it("builds a combo on Perfects and resets it otherwise", function()
+			local state = freshState()
+			RunLogic.nextHop(state, true, 1, 0, 0, apple, false)
+			RunLogic.nextHop(state, true, 1, 0, 0, apple, false)
+			expect(state.combo).to.equal(2)
+			RunLogic.nextHop(state, false, 1, 0, 0, apple, false)
+			expect(state.combo).to.equal(0)
+		end)
+
+		it("fires a Mega Bounce when Sugar Rush fills", function()
+			local state = freshState()
+			local perfectsNeeded = math.ceil(1 / Config.SUGAR_PER_PERFECT - 1e-6)
+			local outcome
+			for _ = 1, perfectsNeeded do
+				outcome = RunLogic.nextHop(state, true, 1, 0, 0, apple, false)
+			end
+			expect(outcome.mega).to.equal(true)
+			expect(state.sugar).to.equal(0)
+		end)
+
+		it("gives the same Super BOINGs on both sides for the same seed", function()
+			local a, b = freshState(), freshState()
+			for _ = 1, 50 do
+				local x = RunLogic.nextHop(a, false, 42, 0, 5, apple, false)
+				local y = RunLogic.nextHop(b, false, 42, 0, 5, apple, false)
+				expect(x.super).to.equal(y.super)
+				expect(x.height).to.equal(y.height)
+			end
 		end)
 	end)
 
-	describe("bounceHeight", function()
-		it("never exceeds the cap", function()
-			expect(RunLogic.bounceHeight(100, true, true)).to.equal(Config.MAX_BOUNCE_HEIGHT)
+	describe("isPerfectTap", function()
+		it("accepts taps just before landing and during the squash", function()
+			expect(RunLogic.isPerfectTap(-0.05, 0.14, 0)).to.equal(true)
+			expect(RunLogic.isPerfectTap(Config.DWELL, 0.14, 0)).to.equal(true)
+		end)
+
+		it("calls early taps Good", function()
+			expect(RunLogic.isPerfectTap(-0.5, 0.14, 0)).to.equal(false)
 		end)
 	end)
 
-	describe("bounceJuice", function()
-		it("scales with combo, crit and golden fruit", function()
-			local base = RunLogic.bounceJuice(8, 0, false, false)
-			expect(base).to.equal(8 * Config.FRUIT_VALUE)
-			expect(RunLogic.bounceJuice(8, 5, false, false) > base).to.equal(true)
-			expect(RunLogic.bounceJuice(8, 0, true, false)).to.equal(base * Config.CRIT_MULTIPLIER)
-			expect(RunLogic.bounceJuice(8, 0, false, true)).to.equal(
-				base * Config.GOLDEN_MULTIPLIER
+	describe("heights", function()
+		it("never exceed the cap", function()
+			expect(RunLogic.boingHeight(1, apple, true, true) <= Config.MAX_BOUNCE_HEIGHT).to.equal(
+				true
 			)
 		end)
 
-		it("caps the combo multiplier at x3", function()
+		it("float longer on a Mega Bounce", function()
+			expect(RunLogic.flightTime(10, true) > RunLogic.flightTime(10, false)).to.equal(true)
+		end)
+	end)
+
+	describe("comboMultiplier", function()
+		it("caps at x3", function()
 			expect(RunLogic.comboMultiplier(Config.COMBO_CAP + 50)).to.equal(3)
-		end)
-	end)
-
-	describe("classifyTap", function()
-		local flight = 1
-		local sweet = 0.07
-
-		it("calls a landing-time tap perfect", function()
-			expect(RunLogic.classifyTap(flight, flight, sweet, 0)).to.equal("perfect")
-		end)
-
-		it("calls a slightly early tap good", function()
-			expect(RunLogic.classifyTap(flight - Config.EARLY_WINDOW + 0.01, flight, sweet, 0)).to.equal(
-				"good"
-			)
-		end)
-
-		it("rejects taps outside the window", function()
-			expect(RunLogic.classifyTap(flight / 2, flight, sweet, 0)).to.equal("early")
-			expect(RunLogic.classifyTap(flight + Config.LATE_WINDOW + 0.01, flight, sweet, 0)).to.equal(
-				"late"
-			)
-		end)
-	end)
-
-	describe("sweetSpot", function()
-		it("shrinks as legs pop", function()
-			expect(RunLogic.sweetSpot(0, 3, 4) < RunLogic.sweetSpot(0, 4, 4)).to.equal(true)
-		end)
-	end)
-
-	describe("popChance", function()
-		it("never pops on a crit landing", function()
-			expect(RunLogic.popChance("missed", true, true, 0)).to.equal(0)
-		end)
-
-		it("is riskier when overloaded and safer with grip", function()
-			expect(
-				RunLogic.popChance("good", true, false, 0)
-					> RunLogic.popChance("good", false, false, 0)
-			).to.equal(true)
-			expect(
-				RunLogic.popChance("missed", false, false, 5)
-					< RunLogic.popChance("missed", false, false, 0)
-			).to.equal(true)
-		end)
-
-		it("stays within 0 and 1", function()
-			local chance = RunLogic.popChance("missed", true, false, 0)
-			expect(chance >= 0 and chance <= 1).to.equal(true)
 		end)
 	end)
 
