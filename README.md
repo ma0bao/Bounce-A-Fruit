@@ -24,6 +24,9 @@ game still runs, warns in the output, and does not save.
 
 ## How a run works
 
+Walk up to any bounce table (the white pads with a bed of forks). Tables are
+shared: everyone can use any table, and each player sees only their own fruit.
+
 | Action | PC | Phone / tablet | Gamepad |
 | --- | --- | --- | --- |
 | Launch / bounce (as the fruit lands) | Click anywhere or Space | BOUNCE button or tap anywhere | A |
@@ -62,17 +65,21 @@ game.ReplicatedStorage.Remotes.DevCommand:FireServer("resetUpgrades")
   - `Systems/PlayerData`: the only DataStore code. Session lock, retries with
     backoff, staggered autosave, save on leave and on shutdown, schema version.
   - `Systems/FruitRun`: the run loop, payouts, upgrade purchases, state sync.
-  - `Systems/Plots`: placeholder map, plot per player, fork visuals on the fruit.
+  - `Systems/Tables`: builds the fork bed on every table and tags it. Uses
+    `Workspace/Map/Plots` if the map exists (each child Model with a Part named
+    `Pad` is a table), otherwise builds a placeholder Orchard of 12 tables.
   - `Systems/DevCheats`: Studio-only QA commands.
   - `Util/RateLimit`: per-player token buckets on every remote.
 - `src/client` → StarterPlayerScripts/Client
-  - `Controllers/FruitController`: fruit animation, timing, input.
+  - `Controllers/FruitController`: the player's own fruit (client-only), its
+    forks, timing and input.
   - `Controllers/HudController`: Juice, run stats, buttons, feedback pop-ups.
 
 ## Security posture
 
 - The server owns Juice, forks, upgrades and every price and payout. Clients
-  only send "bounce", "stab", "juice it" and "buy upgrade <id>".
+  only send "bounce", "stab", "juice it" and "buy upgrade <id>". A run can
+  only start when the player stands at a table.
 - The server keeps its own clock for each run. It accepts a bounce only near
   the moment its copy of the fruit lands (with 0.15 s slack for network
   jitter), accepts forks only while its copy is airborne and the quiver has

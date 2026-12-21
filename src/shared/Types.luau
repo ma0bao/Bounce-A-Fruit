@@ -36,7 +36,6 @@ export type StateSnapshot = {
 	juice: number,
 	upgrades: UpgradeLevels,
 	run: RunSnapshot,
-	plotName: string?, -- nil if the server had no free plot
 }
 
 export type TapResult = "early" | "good" | "perfect" | "late"

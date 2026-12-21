@@ -75,8 +75,11 @@ return table.freeze({
 	}),
 	UPGRADE_ORDER = table.freeze({ "Quiver", "Springiness", "CritChance", "ForkMaterial" }),
 
-	-- World
-	PLOT_COUNT = 8,
-	PLOT_RING_RADIUS = 60,
+	-- World. Bounce tables are shared: anyone can use any table, and each
+	-- player sees only their own fruit (decided in the map thread).
+	TABLE_TAG = "BounceTable", -- CollectionService tag on each table's Pad
+	TABLE_USE_RANGE = 16, -- studs from a Pad's centre to use that table
+	FRUIT_RADIUS = 2,
+	FORK_BED_HEIGHT = 3.5, -- top of the fork tines above the Pad surface
 	MAX_VISUAL_FORKS = 40, -- must be >= the largest quiver size
 })

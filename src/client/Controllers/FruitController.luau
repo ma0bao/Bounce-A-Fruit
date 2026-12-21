@@ -1,12 +1,16 @@
 --!strict
--- Simulates and draws the player's own fruit, and turns input into requests.
---   Bounce: click or tap anywhere, Space or gamepad A on PC, the Bounce button on phones.
+-- Draws the player's own fruit and turns input into requests. The fruit exists
+-- only on this client: tables are shared, and each player sees only their own
+-- fruit on whichever table they stand at.
+--   Bounce: click or tap anywhere, Space or gamepad A, the BOUNCE button on phones.
 --     resting -> launch; airborne near landing -> bounce (perfect in the Sweet Spot)
---   Throw fork: click or tap the fruit while it is in the air, or F on PC.
+--   Throw fork: click or tap the fruit while it is in the air, F, or gamepad X.
 --   No bounce after landing -> the fruit drops.
 -- The server runs its own clock and has the final say; this is feel only.
 
+local CollectionService = game:GetService("CollectionService")
 local ContextActionService = game:GetService("ContextActionService")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -19,19 +23,31 @@ local ClientState = require(script.Parent.Parent.ClientState)
 
 type Phase = "resting" | "airborne" | "dropping"
 
-local FRUIT_RADIUS = 2
+local R = Config.FRUIT_RADIUS
+local FORK_HANDLE_LENGTH = 2.6
 local DROP_DURATION = 0.7
 local MIN_TAP_RADIUS_PX = 70 -- forgiving hit area for tapping the fruit on phones
 local DESYNC_GRACE = 0.5
+local TABLE_CHECK_INTERVAL = 0.25
+
+local APPLE_COLOR = Color3.fromRGB(214, 40, 40)
+local GOLDEN_COLOR = Color3.fromRGB(255, 200, 40)
+local WHITE = Color3.new(1, 1, 1)
+local YELLOW = Color3.fromRGB(255, 220, 70)
+local GREEN = Color3.fromRGB(80, 255, 120)
 
 local bounceRemote: RemoteEvent
 local stabRemote: RemoteEvent
 
-local body: BasePart? = nil
-local fruitModel: Instance? = nil
+-- Local-only instances
+local fruitModel: Model
+local body: Part
+local forkFolder: Folder
+local sweetDisc: Part
+
+local currentPad: BasePart? = nil
 local rest = CFrame.identity
-local boundPlot: string? = nil
-local sweetDisc: Part? = nil
+local lastTableCheck = 0
 
 local phase: Phase = "resting"
 local launchAt = 0
@@ -42,64 +58,163 @@ local dropStart = 0
 local lastTapAt = 0
 local lastStabAt = 0
 local localForks = 0
+local shownForks = 0
+local shownMaterial = -1
 local knownDrops = 0
 local needsDraw = true
 
 local FruitController = {}
 
--- Binding to our plot's fruit ---------------------------------------------------
+-- Local fruit ---------------------------------------------------------------------
 
-local function makeSweetDisc(): Part
-	local disc = Instance.new("Part")
-	disc.Name = "SweetSpotDisc"
-	disc.Shape = Enum.PartType.Cylinder
-	disc.Anchored = true
-	disc.CanCollide = false
-	disc.CanQuery = false
-	disc.CanTouch = false
-	disc.CastShadow = false
-	disc.Material = Enum.Material.Neon
-	disc.Size = Vector3.new(0.1, 5, 5)
-	disc.Transparency = 0.7
-	disc.Parent = workspace
-	return disc
+local function localPart(props: { [string]: any }): Part
+	local p = Instance.new("Part")
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanTouch = false
+	p.CastShadow = true
+	for key, value in props do
+		if key ~= "Parent" then
+			(p :: any)[key] = value
+		end
+	end
+	p.Parent = props.Parent
+	return p
 end
 
-local function bind(plotName: string)
-	if boundPlot == plotName then
+local function buildFruit()
+	fruitModel = Instance.new("Model")
+	fruitModel.Name = "MyFruit"
+
+	body = localPart({
+		Name = "Body",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.one * R * 2,
+		Color = APPLE_COLOR,
+		Material = Enum.Material.SmoothPlastic,
+		Parent = fruitModel,
+	})
+	fruitModel.PrimaryPart = body
+
+	-- Parts on the fruit are welded to the anchored Body, so moving Body moves them.
+	local stem = localPart({
+		Name = "Stem",
+		Anchored = false,
+		Massless = true,
+		Size = Vector3.new(0.25, 0.8, 0.25),
+		CFrame = CFrame.new(0, R + 0.3, 0),
+		Color = Color3.fromRGB(90, 60, 30),
+		Parent = fruitModel,
+	})
+	local weld = Instance.new("Weld")
+	weld.Part0 = body
+	weld.Part1 = stem
+	weld.C0 = CFrame.new(0, R + 0.3, 0)
+	weld.Parent = stem
+
+	forkFolder = Instance.new("Folder")
+	forkFolder.Name = "Forks"
+	forkFolder.Parent = fruitModel
+
+	sweetDisc = localPart({
+		Name = "SweetSpotDisc",
+		Shape = Enum.PartType.Cylinder,
+		CanQuery = false,
+		CastShadow = false,
+		Material = Enum.Material.Neon,
+		Size = Vector3.new(0.1, 5, 5),
+		Transparency = 0.8,
+	})
+end
+
+-- Spread fork i over the fruit's upper half with a golden-angle spiral so
+-- each new fork lands in a fresh spot.
+local function forkDirection(index: number): Vector3
+	local t = (index - 0.5) / Config.MAX_VISUAL_FORKS
+	local y = 0.95 - t * 1.25
+	local radius = math.sqrt(math.max(0, 1 - y * y))
+	local theta = index * 2.399963
+	return Vector3.new(math.cos(theta) * radius, y, math.sin(theta) * radius)
+end
+
+local function renderForks(count: number, materialLevel: number)
+	count = math.clamp(count, 0, Config.MAX_VISUAL_FORKS)
+	if materialLevel ~= shownMaterial or count < shownForks then
+		forkFolder:ClearAllChildren()
+		shownForks = 0
+		shownMaterial = materialLevel
+	end
+	local materials = Config.FORK_MATERIALS
+	local color = materials[math.clamp(materialLevel + 1, 1, #materials)].color
+	for index = shownForks + 1, count do
+		local direction = forkDirection(index)
+		local offset = direction * (R + FORK_HANDLE_LENGTH / 2 - 0.4)
+		local relative = CFrame.lookAt(offset, offset + direction)
+		local handle = localPart({
+			Name = `Fork{index}`,
+			Anchored = false,
+			Massless = true,
+			CanQuery = false,
+			Size = Vector3.new(0.2, 0.2, FORK_HANDLE_LENGTH),
+			CFrame = body.CFrame * relative,
+			Color = color,
+			Material = Enum.Material.Metal,
+		})
+		local weld = Instance.new("Weld")
+		weld.Part0 = body
+		weld.Part1 = handle
+		weld.C0 = relative
+		weld.Parent = handle
+		handle.Parent = forkFolder
+	end
+	shownForks = count
+end
+
+-- Tables --------------------------------------------------------------------------
+
+local function nearestPad(): BasePart?
+	local character = Players.LocalPlayer.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root or not root:IsA("BasePart") then
+		return nil
+	end
+	local best: BasePart? = nil
+	local bestDistance = Config.TABLE_USE_RANGE
+	for _, pad in CollectionService:GetTagged(Config.TABLE_TAG) do
+		if pad:IsA("BasePart") and pad:IsDescendantOf(workspace) then
+			local flat = (pad.Position - root.Position) * Vector3.new(1, 0, 1)
+			if flat.Magnitude <= bestDistance then
+				best = pad
+				bestDistance = flat.Magnitude
+			end
+		end
+	end
+	return best
+end
+
+-- Move the resting fruit to the table we're standing at, or hide it.
+local function updateTable()
+	local pad = nearestPad()
+	if pad == currentPad then
 		return
 	end
-	boundPlot = plotName
-	task.spawn(function()
-		local map = workspace:WaitForChild("Map", 10)
-		local plots = map and map:WaitForChild("Plots", 10)
-		local plot = plots and plots:WaitForChild(plotName, 10)
-		local fruit = plot and plot:WaitForChild("Fruit", 10)
-		local fruitBody = fruit and fruit:WaitForChild("Body", 10)
-		if not fruitBody or not fruitBody:IsA("BasePart") then
-			warn(`[FruitController] could not find fruit for {plotName}`)
-			return
-		end
-		local restAttr = fruitBody:GetAttribute("RestCFrame")
-		if typeof(restAttr) ~= "CFrame" then
-			return
-		end
-		body = fruitBody
-		fruitModel = fruit
-		rest = restAttr
-		phase = "resting"
-		needsDraw = true
-
-		local disc = sweetDisc or makeSweetDisc()
-		sweetDisc = disc
-		-- Flat disc just under the fruit's lowest point, on top of the tines.
-		disc.CFrame = rest
-			* CFrame.new(0, -FRUIT_RADIUS + 0.45, 0)
+	currentPad = pad
+	if pad then
+		local surface = pad.CFrame * CFrame.new(0, pad.Size.Y / 2, 0)
+		rest = surface * CFrame.new(0, Config.FORK_BED_HEIGHT + R - 0.4, 0)
+		sweetDisc.CFrame = surface
+			* CFrame.new(0, Config.FORK_BED_HEIGHT + 0.05, 0)
 			* CFrame.Angles(0, 0, math.rad(90))
-	end)
+		fruitModel.Parent = workspace
+		sweetDisc.Parent = workspace
+		needsDraw = true
+	else
+		fruitModel.Parent = nil
+		sweetDisc.Parent = nil
+	end
 end
 
--- Run helpers -------------------------------------------------------------------
+-- Run -----------------------------------------------------------------------------
 
 local function upgrades(): Types.UpgradeLevels
 	local snapshot = ClientState.snapshot
@@ -127,32 +242,33 @@ local function resetToRest()
 end
 
 local function tapHitsFruit(screenPosition: Vector3): boolean
-	local fruitBody = body
 	local camera = workspace.CurrentCamera
-	if not fruitBody or not camera then
+	if not camera or not currentPad then
 		return false
 	end
-	local center, onScreen = camera:WorldToScreenPoint(fruitBody.Position)
+	local center, onScreen = camera:WorldToScreenPoint(body.Position)
 	if not onScreen then
 		return false
 	end
-	local edge =
-		camera:WorldToScreenPoint(fruitBody.Position + camera.CFrame.RightVector * FRUIT_RADIUS)
-	local radius = math.max(
-		MIN_TAP_RADIUS_PX,
-		(Vector2.new(edge.X, edge.Y) - Vector2.new(center.X, center.Y)).Magnitude * 1.4
-	)
-	return (Vector2.new(screenPosition.X, screenPosition.Y) - Vector2.new(center.X, center.Y)).Magnitude
-		<= radius
+	local edge = camera:WorldToScreenPoint(body.Position + camera.CFrame.RightVector * R)
+	local center2 = Vector2.new(center.X, center.Y)
+	local radius =
+		math.max(MIN_TAP_RADIUS_PX, (Vector2.new(edge.X, edge.Y) - center2).Magnitude * 1.4)
+	return (Vector2.new(screenPosition.X, screenPosition.Y) - center2).Magnitude <= radius
 end
 
 -- Returns true if the input did something.
 function FruitController.bounce(): boolean
-	if not body or not ClientState.snapshot or phase == "dropping" then
+	if not ClientState.snapshot or phase == "dropping" then
 		return false
 	end
 	local now = os.clock()
 	if phase == "resting" then
+		updateTable()
+		if not currentPad then
+			ClientState.Feedback:Fire("noTable")
+			return false
+		end
 		lastTapAt = now
 		launch(now)
 		bounceRemote:FireServer(false)
@@ -170,7 +286,7 @@ function FruitController.bounce(): boolean
 end
 
 function FruitController.stab(): boolean
-	if not body or phase ~= "airborne" then
+	if phase ~= "airborne" then
 		return false
 	end
 	local now = os.clock()
@@ -183,6 +299,7 @@ function FruitController.stab(): boolean
 	end
 	lastStabAt = now
 	localForks += 1
+	renderForks(localForks, RunLogic.level(upgrades(), "ForkMaterial"))
 	stabRemote:FireServer()
 	ClientState.Feedback:Fire("stab")
 	return true
@@ -201,17 +318,9 @@ local function onPointer(screenPosition: Vector3)
 	FruitController.bounce()
 end
 
--- Drawing -----------------------------------------------------------------------
-
-local WHITE = Color3.new(1, 1, 1)
-local YELLOW = Color3.fromRGB(255, 220, 70)
-local GREEN = Color3.fromRGB(80, 255, 120)
+-- Drawing -------------------------------------------------------------------------
 
 local function updateDisc(now: number)
-	local disc = sweetDisc
-	if not disc then
-		return
-	end
 	local color, transparency = WHITE, 0.8
 	if phase == "airborne" then
 		local fromLanding = (now - launchAt) - flight
@@ -221,13 +330,16 @@ local function updateDisc(now: number)
 			color, transparency = YELLOW, 0.35
 		end
 	end
-	disc.Color = color
-	disc.Transparency = transparency
+	sweetDisc.Color = color
+	sweetDisc.Transparency = transparency
 end
 
 local function draw(now: number)
-	local fruitBody = body
-	if not fruitBody then
+	if phase == "resting" and now - lastTableCheck >= TABLE_CHECK_INTERVAL then
+		lastTableCheck = now
+		updateTable()
+	end
+	if not currentPad then
 		return
 	end
 
@@ -260,39 +372,36 @@ local function draw(now: number)
 		return
 	end
 	needsDraw = false
-	fruitBody.CFrame = rest
-		* CFrame.new(sideways, height, 0)
-		* CFrame.Angles(wobble, spin, wobble * 0.5)
+	body.CFrame = rest * CFrame.new(sideways, height, 0) * CFrame.Angles(wobble, spin, wobble * 0.5)
+	updateDisc(now)
 end
 
--- Snapshot reconciliation ------------------------------------------------------
+-- Snapshot reconciliation --------------------------------------------------------
 
 local function onSnapshot(snapshot: Types.StateSnapshot, _previous: Types.StateSnapshot?)
-	if snapshot.plotName then
-		bind(snapshot.plotName)
-	end
-	localForks = snapshot.run.forks
+	local run = snapshot.run
+	localForks = run.forks
+	renderForks(run.forks, RunLogic.level(snapshot.upgrades, "ForkMaterial"))
+	body.Color = if run.golden then GOLDEN_COLOR else APPLE_COLOR
+	body.Material = if run.golden then Enum.Material.Foil else Enum.Material.SmoothPlastic
 
 	local now = os.clock()
-	if snapshot.run.drops > knownDrops and phase == "airborne" then
+	if run.drops > knownDrops and phase == "airborne" then
 		-- The server saw a drop before our own animation did (late tap).
 		startDrop(now)
-	elseif
-		snapshot.run.phase == "resting"
-		and phase == "airborne"
-		and now - lastTapAt > DESYNC_GRACE
-	then
+	elseif run.phase == "resting" and phase == "airborne" and now - lastTapAt > DESYNC_GRACE then
 		resetToRest()
 	end
-	knownDrops = snapshot.run.drops
+	knownDrops = run.drops
 	needsDraw = true
 end
 
--- Lifecycle ---------------------------------------------------------------------
+-- Lifecycle -----------------------------------------------------------------------
 
 function FruitController.init()
 	bounceRemote = Net.event("Bounce")
 	stabRemote = Net.event("Stab")
+	buildFruit()
 	ClientState.Changed:Connect(onSnapshot)
 	ClientState.ResetFruit:Connect(resetToRest)
 	if ClientState.snapshot then
@@ -313,8 +422,8 @@ function FruitController.start()
 		end
 	end)
 
-	-- Keyboard and gamepad. Binding Space here (above default priority) means
-	-- Space bounces instead of jumping.
+	-- Keyboard and gamepad. Binding Space above default priority means Space
+	-- bounces instead of jumping.
 	ContextActionService:BindActionAtPriority("BounceFruit", function(_, inputState)
 		if inputState == Enum.UserInputState.Begin then
 			FruitController.bounce()
@@ -330,9 +439,7 @@ function FruitController.start()
 	end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.F, Enum.KeyCode.ButtonX)
 
 	RunService.RenderStepped:Connect(function()
-		local now = os.clock()
-		draw(now)
-		updateDisc(now)
+		draw(os.clock())
 	end)
 end
 

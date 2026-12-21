@@ -246,6 +246,7 @@ local FEEDBACK: { [string]: { text: string, color: Color3 } } = {
 	stab = { text = "Fork!", color = Color3.fromRGB(200, 220, 255) },
 	full = { text = "Quiver full! Juice it?", color = GOLD },
 	drop = { text = "Dropped! Lost half your forks", color = RED },
+	noTable = { text = "Walk up to a bounce table!", color = CREAM },
 }
 
 local function pop(text: string, color: Color3)

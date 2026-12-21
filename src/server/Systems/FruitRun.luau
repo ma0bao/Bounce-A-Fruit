@@ -11,6 +11,7 @@
 -- its own copy of the fruit lands (with NETWORK_JITTER slack), only accepts a
 -- fork while its copy is airborne, and computes every payout and price itself.
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -19,7 +20,6 @@ local Net = require(ReplicatedStorage.Shared.Net)
 local RunLogic = require(ReplicatedStorage.Shared.Util.RunLogic)
 local Types = require(ReplicatedStorage.Shared.Types)
 local PlayerData = require(script.Parent.PlayerData)
-local Plots = require(script.Parent.Plots)
 local RateLimit = require(script.Parent.Parent.Util.RateLimit)
 
 type Run = {
@@ -64,17 +64,6 @@ local function newRun(): Run
 	}
 end
 
-local function forkColor(profile: Types.PlayerProfile): Color3
-	local materials = Config.FORK_MATERIALS
-	local level = RunLogic.level(profile.upgrades, "ForkMaterial")
-	return materials[math.clamp(level + 1, 1, #materials)].color
-end
-
-local function render(player: Player, profile: Types.PlayerProfile, run: Run)
-	Plots.setForks(player, run.forks, forkColor(profile))
-	Plots.setGolden(player, run.golden)
-end
-
 local function sendState(player: Player)
 	local profile = PlayerData.get(player)
 	local run = runs[player]
@@ -94,7 +83,6 @@ local function sendState(player: Player)
 			crits = run.crits,
 			drops = run.drops,
 		},
-		plotName = Plots.getPlotName(player),
 	}
 	stateRemote:FireClient(player, snapshot)
 
@@ -107,12 +95,7 @@ end
 
 -- If the server's copy of the fruit has already fallen, apply the drop.
 -- Returns true if a drop happened.
-local function resolveDrop(
-	player: Player,
-	profile: Types.PlayerProfile,
-	run: Run,
-	now: number
-): boolean
+local function resolveDrop(run: Run, now: number): boolean
 	if run.phase ~= "airborne" then
 		return false
 	end
@@ -124,8 +107,26 @@ local function resolveDrop(
 	run.streak = 0
 	run.forks = math.floor(run.forks * Config.DROP_KEEP_FRACTION)
 	run.drops += 1
-	render(player, profile, run)
 	return true
+end
+
+-- A run starts only at a bounce table. Small slack for movement and lag.
+local function isAtTable(player: Player): boolean
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root or not root:IsA("BasePart") then
+		return false
+	end
+	local range = Config.TABLE_USE_RANGE + 6
+	for _, pad in CollectionService:GetTagged(Config.TABLE_TAG) do
+		if pad:IsA("BasePart") then
+			local flat = (pad.Position - root.Position) * Vector3.new(1, 0, 1)
+			if flat.Magnitude <= range then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 local function launch(profile: Types.PlayerProfile, run: Run, now: number)
@@ -150,13 +151,16 @@ local function onBounce(player: Player, perfect: unknown)
 	end
 
 	local now = os.clock()
-	if resolveDrop(player, profile, run, now) then
+	if resolveDrop(run, now) then
 		-- This tap was a late bounce; the fruit already fell. Tell the client.
 		sendState(player)
 		return
 	end
 
 	if run.phase == "resting" then
+		if not isAtTable(player) then
+			return
+		end
 		launch(profile, run, now)
 		sendState(player)
 		return
@@ -182,7 +186,6 @@ local function onBounce(player: Player, perfect: unknown)
 		local quiver = RunLogic.quiverSize(RunLogic.level(profile.upgrades, "Quiver"))
 		if run.forks < quiver then
 			run.forks += 1
-			render(player, profile, run)
 		end
 	end
 	launch(profile, run, now)
@@ -200,7 +203,7 @@ local function onStab(player: Player)
 	end
 
 	local now = os.clock()
-	if resolveDrop(player, profile, run, now) then
+	if resolveDrop(run, now) then
 		sendState(player)
 		return
 	end
@@ -216,7 +219,6 @@ local function onStab(player: Player)
 
 	run.forks += 1
 	run.lastStabAt = now
-	render(player, profile, run)
 	sendState(player)
 end
 
@@ -230,7 +232,7 @@ local function onJuiceIt(player: Player)
 		return
 	end
 
-	resolveDrop(player, profile, run, os.clock())
+	resolveDrop(run, os.clock())
 	if run.bouncePoints == 0 and run.forks == 0 then
 		-- Nothing to juice. Also stops rerolling for a golden fruit for free.
 		return
@@ -248,7 +250,6 @@ local function onJuiceIt(player: Player)
 
 	local fresh = newRun()
 	runs[player] = fresh
-	render(player, profile, fresh)
 	sendState(player)
 end
 
@@ -290,10 +291,8 @@ local function onProfileLoaded(player: Player, profile: Types.PlayerProfile)
 	leaderstats.Parent = player
 	juiceValues[player] = juiceValue
 
-	Plots.assign(player)
 	local run = newRun()
 	runs[player] = run
-	render(player, profile, run)
 	sendState(player)
 end
 
@@ -342,8 +341,7 @@ function FruitRun.start()
 		task.wait(DROP_CHECK_INTERVAL)
 		local now = os.clock()
 		for player, run in runs do
-			local profile = PlayerData.get(player)
-			if profile and resolveDrop(player, profile, run, now) then
+			if resolveDrop(run, now) then
 				sendState(player)
 			end
 		end
