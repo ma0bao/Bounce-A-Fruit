@@ -26,8 +26,19 @@ local RunLogic = require(ReplicatedStorage.Shared.Util.RunLogic)
 local Types = require(ReplicatedStorage.Shared.Types)
 local ClientState = require(script.Parent.Parent.ClientState)
 
-local LEG_THICKNESS = 0.14
-local TIP_CLEARANCE = LEG_THICKNESS / 2 + 0.03 -- leg tips rest on the pad, never in it
+-- Plastic cutlery legs: the tines (or spoon bowl) are stuck into the fruit and
+-- the flat handle stands on the table. A handle flexes in one smooth bow.
+-- GUESS: built from parts until the Blender fork meshes are imported.
+local HANDLE_WIDTH = 0.2
+local HANDLE_THICKNESS = 0.06
+local HANDLE_SEGMENTS = 5 -- pieces along the handle, so it can bow smoothly
+local HEAD_LENGTH = 0.45 -- the wide part between handle and tines, outside the fruit
+local HEAD_WIDTH = 0.42
+local TINE_COUNT = 4
+local TINE_LENGTH = 0.5 -- mostly hidden inside the fruit
+local TINE_WIDTH = 0.06
+local SPOON_BOWL = Vector3.new(0.55, 0.12, 0.7) -- spoons have a bowl, not tines
+local TIP_CLEARANCE = HANDLE_THICKNESS / 2 + 0.03 -- handle ends rest on the pad, never in it
 local LEG_REST_SQUISH = 0.35 -- legs crouch this much between hops
 local LEG_PUSH_TIME = 0.1 -- seconds the legs take to straighten as they push off
 local LEG_LAND_TIME = 0.04 -- seconds the legs take to buckle on landing
@@ -57,12 +68,21 @@ local ring: Part -- invisible; carries ringStroke on its top face
 local ringStroke: UIStroke
 local RING_PIXELS_PER_STUD = 40
 local RING_THICKNESS = 0.3 -- studs
-local legParts: { [number]: Part } = {} -- upper half of each leg (fruit to knee)
-local legLowers: { [number]: Part } = {} -- lower half (knee to pad)
+-- One fork (or spoon) leg: a head and tines at the fruit, and a handle made of
+-- segments from the head to the table.
+type Fork = { head: Part, tines: { Part }, handle: { Part }, all: { Part } }
+local forks: { Fork } = {}
 local flyingLegs: { BasePart } = {}
 -- How each popped leg floats: it bursts out of the fruit, then bobs in the air
 -- around it, spinning slowly, until it's caught or snaps back.
-type FlyingMotion = { origin: Vector3, dir: Vector3, born: number, phase: number, spin: Vector3 }
+type FlyingMotion = {
+	origin: Vector3,
+	dir: Vector3,
+	born: number,
+	phase: number,
+	spin: Vector3,
+	decor: Fork,
+}
 local flyingMotion: { [BasePart]: FlyingMotion } = {}
 local LEG_FLOAT_OUT = 3.5 -- studs out from the fruit
 local LEG_FLOAT_UP = 2.5 -- studs above where it popped
@@ -105,6 +125,8 @@ local function centerHeight(): number
 end
 
 -- Leg i of n, relative to the fruit centre: (root, tip, outward direction).
+-- The root is where the fork goes into the fruit's skin; the tip is the end
+-- of the handle on the table.
 local function legEnds(i: number, n: number): (Vector3, Vector3, Vector3)
 	local angle = (i - 1) / n * math.pi * 2
 	local dir = Vector3.new(math.cos(angle), 0, math.sin(angle))
@@ -113,17 +135,23 @@ local function legEnds(i: number, n: number): (Vector3, Vector3, Vector3)
 	return root, tip, dir
 end
 
+-- Whole leg, root to tip, when straight.
 local function legLength(): number
 	local root, tip = legEnds(1, 4)
 	return (tip - root).Magnitude
 end
 
--- How far the fruit sinks when the legs are fully squished.
+-- The handle alone (the head takes the first HEAD_LENGTH).
+local function handleLength(): number
+	return legLength() - HEAD_LENGTH
+end
+
 -- How hard the legs squish when the fruit lands from this hop height.
 local function landingSquish(height: number): number
 	return math.clamp(LEG_REST_SQUISH + height / 12, LEG_REST_SQUISH, 1)
 end
 
+-- How far the fruit sinks when the legs are fully squished.
 local function legSquishDepth(): number
 	return 0.45 * (centerHeight() - 0.5 * R - TIP_CLEARANCE) -- keeps the fruit off the pad
 end
@@ -203,65 +231,124 @@ local function buildFruit()
 	ringStroke.Parent = circle
 end
 
+local function isSpoon(materialLevel: number): boolean
+	return string.find(RunLogic.legMaterial(materialLevel).name, "Spoon") ~= nil
+end
+
+-- Builds the parts of one fork (or spoon). Pieces are placed every frame.
+local function buildFork(name: string, color: Color3, spoon: boolean, parent: Instance): Fork
+	local function piece(pieceName: string, size: Vector3): Part
+		return localPart({
+			Name = pieceName,
+			Size = size,
+			Color = color,
+			Material = Enum.Material.SmoothPlastic,
+			Parent = parent,
+		})
+	end
+	local fork: Fork = { head = nil :: any, tines = {}, handle = {}, all = {} }
+	if spoon then
+		fork.head = piece(`{name}Bowl`, SPOON_BOWL)
+		local bowlMesh = Instance.new("SpecialMesh")
+		bowlMesh.MeshType = Enum.MeshType.Sphere
+		bowlMesh.Parent = fork.head
+	else
+		fork.head = piece(`{name}Head`, Vector3.new(HEAD_WIDTH, HANDLE_THICKNESS, HEAD_LENGTH))
+		for t = 1, TINE_COUNT do
+			fork.tines[t] =
+				piece(`{name}Tine{t}`, Vector3.new(TINE_WIDTH, HANDLE_THICKNESS, TINE_LENGTH))
+		end
+	end
+	for k = 1, HANDLE_SEGMENTS do
+		fork.handle[k] = piece(`{name}Handle{k}`, Vector3.new(HANDLE_WIDTH, HANDLE_THICKNESS, 0.1))
+	end
+	table.insert(fork.all, fork.head)
+	for _, part in fork.tines do
+		table.insert(fork.all, part)
+	end
+	for _, part in fork.handle do
+		table.insert(fork.all, part)
+	end
+	return fork
+end
+
 local function rebuildLegs(sockets: number, materialLevel: number)
-	for _, leg in legParts do
-		leg:Destroy()
+	for _, fork in forks do
+		for _, part in fork.all do
+			part:Destroy()
+		end
 	end
-	for _, leg in legLowers do
-		leg:Destroy()
-	end
-	table.clear(legParts)
-	table.clear(legLowers)
+	table.clear(forks)
 	slotCount = sockets
 	shownMaterial = materialLevel
 	local material = RunLogic.legMaterial(materialLevel)
-	local length = legLength()
 	for i = 1, sockets do
-		-- Two halves with a knee between them, so a leg can buckle like a spring.
-		local half = length / 2 + LEG_THICKNESS / 2
-		legParts[i] = localPart({
-			Name = `Leg{i}`,
-			Size = Vector3.new(LEG_THICKNESS, LEG_THICKNESS, half),
-			Color = material.color,
-			Material = Enum.Material.SmoothPlastic,
-			Parent = fruitModel,
-		})
-		legLowers[i] = localPart({
-			Name = `Leg{i}Lower`,
-			Size = Vector3.new(LEG_THICKNESS, LEG_THICKNESS, half),
-			Color = material.color,
-			Material = Enum.Material.SmoothPlastic,
-			Parent = fruitModel,
-		})
+		forks[i] = buildFork(`Leg{i}`, material.color, isSpoon(materialLevel), fruitModel)
 	end
+end
+
+-- Places a fork's head and tines from `root` (on the fruit's skin) pointing
+-- `outward` along the leg, with `up` as the flat face's normal. Returns where
+-- the handle starts (the neck).
+local function placeHead(
+	fork: Fork,
+	root: Vector3,
+	outward: Vector3,
+	up: Vector3,
+	parts: { BasePart },
+	cframes: { CFrame }
+): Vector3
+	local neck = root + outward * HEAD_LENGTH
+	local headFrame = CFrame.lookAt((root + neck) / 2, neck, up)
+	table.insert(parts, fork.head)
+	table.insert(cframes, headFrame)
+	local spacing = (HEAD_WIDTH - TINE_WIDTH) / math.max(TINE_COUNT - 1, 1)
+	for t, tine in fork.tines do
+		local x = -HEAD_WIDTH / 2 + TINE_WIDTH / 2 + (t - 1) * spacing
+		table.insert(parts, tine)
+		-- Tines run from the head back into the fruit.
+		table.insert(cframes, headFrame * CFrame.new(x, 0, HEAD_LENGTH / 2 + TINE_LENGTH / 2))
+	end
+	return neck
 end
 
 -- Mega Bounce landing: every leg flies off, spinning. Tap them for a bonus;
 -- they snap back after LEG_CATCH_WINDOW.
 local function popAllLegs(now: number)
-	for i, leg in legParts do
-		local flying = leg:Clone()
-		flying.Name = "FlyingLeg"
-		-- Anchored and moved by drawFlyingLegs: loose physics parts fell
-		-- through the ground long before the catch window ended.
-		flying.Anchored = true
-		flying.CanCollide = false
-		flying.CanQuery = true -- so a tap can hit it
-		flying.Size = Vector3.new(0.35, 0.35, legLength()) -- whole leg, a little easier to tap
-		flying.Parent = workspace
+	local material = RunLogic.legMaterial(shownMaterial)
+	for i, fork in forks do
+		-- The flying fork is one straight handle part; head and tines ride on it.
+		local flying = localPart({
+			Name = "FlyingLeg",
+			Size = Vector3.new(0.35, 0.35, handleLength()), -- a little easier to tap
+			Color = material.color,
+			Material = Enum.Material.SmoothPlastic,
+			CFrame = fork.handle[1].CFrame,
+			CanQuery = true, -- so a tap can hit it
+			Parent = workspace,
+		})
+		local decor = buildFork("Flying", material.color, isSpoon(shownMaterial), flying)
+		for _, part in decor.handle do
+			part:Destroy()
+		end
+		for _, part in decor.all do
+			part.CanQuery = true
+		end
 		local _, _, dir = legEnds(i, slotCount)
 		flyingMotion[flying] = {
-			origin = flying.Position,
+			origin = fork.head.Position,
 			dir = dir,
 			born = now,
 			phase = i * 1.7,
 			spin = Vector3.new(math.random() - 0.5, 1, math.random() - 0.5).Unit,
+			decor = decor,
 		}
 		Debris:AddItem(flying, Config.LEG_CATCH_WINDOW)
 		table.insert(flyingLegs, flying)
 		ClientState.LegPopped:Fire(flying)
-		leg.Transparency = 1
-		legLowers[i].Transparency = 1
+		for _, part in fork.all do
+			part.Transparency = 1
+		end
 	end
 	legsBackAt = now + Config.LEG_CATCH_WINDOW
 	ClientState.Played:Fire("legPopped")
@@ -274,11 +361,10 @@ local function legsSnapBack()
 	end
 	table.clear(flyingLegs)
 	table.clear(flyingMotion)
-	for _, leg in legParts do
-		leg.Transparency = 0
-	end
-	for _, leg in legLowers do
-		leg.Transparency = 0
+	for _, fork in forks do
+		for _, part in fork.all do
+			part.Transparency = 0
+		end
 	end
 end
 
@@ -299,11 +385,16 @@ local function tryCatchLeg(screenPosition: Vector3): boolean
 	if not hit then
 		return false
 	end
-	local leg = hit.Instance
-	local index = table.find(flyingLegs, leg :: BasePart)
-	if index then
-		table.remove(flyingLegs, index)
+	-- A hit on a head or tine counts for the fork it rides on.
+	local leg: Instance = hit.Instance
+	while not table.find(flyingLegs, leg :: BasePart) and leg.Parent and leg.Parent ~= workspace do
+		leg = leg.Parent
 	end
+	local index = table.find(flyingLegs, leg :: BasePart)
+	if not index then
+		return false
+	end
+	table.remove(flyingLegs, index)
 	flyingMotion[leg :: BasePart] = nil
 	remotes.CatchLeg:FireServer()
 	ClientState.LegCaught:Fire(
@@ -315,7 +406,6 @@ local function tryCatchLeg(screenPosition: Vector3): boolean
 	return true
 end
 
--- Optional: the Fruit Stand thread's catalog decides how the fruit looks.
 local function applyFruitLook(snapshot: Types.StateSnapshot)
 	local fruitsModule = ReplicatedStorage.Shared:FindFirstChild("Fruits")
 	local radius, color, accent = Config.FRUIT_RADIUS, APPLE_COLOR, STEM_COLOR
@@ -576,48 +666,66 @@ end
 local legList: { BasePart } = {}
 local legCFrames: { CFrame } = {}
 
--- Place each leg from where it enters the fruit to where it touches the pad.
--- The legs are the spring: when the fruit sinks, each leg buckles outwards at
--- its knee (both halves keep their length), and the tips stay on the pad
--- instead of poking through it (the clipping fix).
+-- A point on the handle's bow: a quadratic curve from the neck to the tip
+-- that bulges by `bulge` (a vector) at its middle.
+local function bowPoint(a: Vector3, b: Vector3, bulge: Vector3, s: number): Vector3
+	return a:Lerp(b, s) + bulge * (4 * s * (1 - s))
+end
+
+-- Place each fork from where it goes into the fruit to where its handle
+-- touches the table. The handle is the spring: when the fruit sinks it bows
+-- outwards in one smooth curve (keeping its length), and its end stays on the
+-- table instead of poking through it (the clipping fix).
 local function drawLegs(pose: CFrame, planted: boolean, flex: number)
 	table.clear(legList)
 	table.clear(legCFrames)
-	local length = legLength()
-	local half = length / 2
+	local length = handleLength()
 	local tipFloor = floorY + TIP_CLEARANCE
-	for i, upper in legParts do
+	for i, fork in forks do
 		local rootLocal, tipLocal, dirLocal = legEnds(i, slotCount)
 		local root = pose * rootLocal
+		local restAxis = pose:VectorToWorldSpace((tipLocal - rootLocal).Unit)
+		local outward = pose:VectorToWorldSpace(dirLocal)
+		-- The flat faces point away from the fruit's middle, so it bends that way.
+		local face = outward - restAxis * outward:Dot(restAxis)
+		if face.Magnitude < 1e-3 then
+			face = Vector3.new(0, 1, 0)
+		end
+		face = face.Unit
+		local neck = placeHead(fork, root, restAxis, face, legList, legCFrames)
+
 		local tipPos = pose * tipLocal
 		if not planted then
-			-- In the air the legs spring back out, wobbling a little.
-			tipPos = root + (tipPos - root) * (1 - 0.35 * flex)
+			-- In the air the handle springs back out, wobbling a little.
+			tipPos = neck + (tipPos - neck) * (1 - 0.3 * flex)
 		end
 		if planted or tipPos.Y < tipFloor then
 			tipPos = Vector3.new(tipPos.X, tipFloor, tipPos.Z)
 		end
-		local span = tipPos - root
+		local span = tipPos - neck
 		local dist = span.Magnitude
 		if dist > length then
-			-- Too far to reach: keep the leg straight, pointing at the spot.
-			tipPos = root + span.Unit * length
-			span = tipPos - root
+			tipPos = neck + span.Unit * length -- can't reach: stay straight
+			span = tipPos - neck
 			dist = length
 		end
-		local axis = if dist > 1e-3 then span / dist else Vector3.new(0, -1, 0)
-		local outward = pose:VectorToWorldSpace(dirLocal)
-		local bow = outward - axis * outward:Dot(axis)
-		if bow.Magnitude < 1e-3 then
-			bow = Vector3.new(0, 1, 0) - axis * axis.Y
+		-- A shallow arc of this length and chord bulges by about
+		-- sqrt(3 * chord * (length - chord) / 8).
+		local axis = if dist > 1e-3 then span / dist else restAxis
+		local bowDir = face - axis * face:Dot(axis)
+		bowDir = if bowDir.Magnitude > 1e-3 then bowDir.Unit else face
+		local bulge = bowDir * math.sqrt(math.max(0, 3 * dist * (length - dist) / 8))
+
+		local previous = neck
+		for k, segment in fork.handle do
+			local point = bowPoint(neck, tipPos, bulge, k / HANDLE_SEGMENTS)
+			local piece = point - previous
+			segment.Size =
+				Vector3.new(HANDLE_WIDTH, HANDLE_THICKNESS, piece.Magnitude + HANDLE_THICKNESS)
+			table.insert(legList, segment)
+			table.insert(legCFrames, CFrame.lookAt((previous + point) / 2, point, bowDir))
+			previous = point
 		end
-		local knee = root
-			+ span / 2
-			+ bow.Unit * math.sqrt(math.max(0, half * half - dist * dist / 4))
-		table.insert(legList, upper)
-		table.insert(legCFrames, CFrame.lookAt((root + knee) / 2, knee))
-		table.insert(legList, legLowers[i])
-		table.insert(legCFrames, CFrame.lookAt((knee + tipPos) / 2, tipPos))
 	end
 	if #legList > 0 then
 		workspace:BulkMoveTo(legList, legCFrames, Enum.BulkMoveMode.FireCFrameChanged)
@@ -633,7 +741,22 @@ local function drawFlyingLegs(now: number)
 			+ motion.dir * LEG_FLOAT_OUT * out
 			+ Vector3.new(0, LEG_FLOAT_UP * out + bob, 0)
 		local spin = CFrame.fromAxisAngle(motion.spin, t * 4 + motion.phase)
-		leg.CFrame = CFrame.new(position) * spin
+		local frame = CFrame.new(position) * spin
+		leg.CFrame = frame
+		-- Head and tines continue past the handle's +Z end, pointing away from it.
+		local handleEnd = frame * CFrame.new(0, 0, leg.Size.Z / 2)
+		local away = -handleEnd.LookVector
+		local parts: { BasePart } = {}
+		local cframes: { CFrame } = {}
+		placeHead(
+			motion.decor,
+			handleEnd.Position + away * HEAD_LENGTH,
+			handleEnd.LookVector,
+			handleEnd.UpVector,
+			parts,
+			cframes
+		)
+		workspace:BulkMoveTo(parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
 	end
 end
 
