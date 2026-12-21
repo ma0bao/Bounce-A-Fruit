@@ -6,6 +6,7 @@
 --   Catch()                  client -> server  bank the pot
 --   Repair()                 client -> server  refit popped legs between runs
 --   BuyUpgrade(id: string)   client -> server
+--   TutorialDone()           client -> server  finished or skipped the tutorial
 --   StateSnapshot(snapshot)  server -> client
 
 export type RemoteName =
@@ -15,6 +16,7 @@ export type RemoteName =
 	| "Catch"
 	| "Repair"
 	| "BuyUpgrade"
+	| "TutorialDone"
 	| "StateSnapshot"
 export type DevRemoteName = "DevCommand"
 
@@ -27,6 +29,7 @@ Remotes.NAMES = table.freeze({
 	"Catch",
 	"Repair",
 	"BuyUpgrade",
+	"TutorialDone",
 	"StateSnapshot",
 }) :: { RemoteName }
 

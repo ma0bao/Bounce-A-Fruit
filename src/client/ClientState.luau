@@ -20,11 +20,21 @@ export type FeedbackKind =
 	| "noTable"
 	| "needRepair"
 
+-- Play moments in the design doc's words. Fired by whichever controller owns
+-- the bounce, read by the tutorial. One line at each place they happen:
+--   boing       the fruit was launched by the player (any tap that bounces it)
+--   perfect     a tap landed in the Perfect window
+--   megaBounce  the big payoff bounce (Sugar Rush full; Golden Bounce for now)
+--   legPopped   a leg flew off
+--   legCaught   the player caught a flying leg
+export type PlayEvent = "boing" | "perfect" | "megaBounce" | "legPopped" | "legCaught"
+
 local ClientState = {}
 
 ClientState.snapshot = nil :: Types.StateSnapshot?
 ClientState.Changed = Signal.new() :: Signal.Signal<Types.StateSnapshot, Types.StateSnapshot?>
 ClientState.Feedback = Signal.new() :: Signal.Signal<FeedbackKind>
+ClientState.Played = Signal.new() :: Signal.Signal<PlayEvent>
 
 -- Asked by the HUD (Juice It) so the fruit snaps back without waiting.
 ClientState.ResetFruit = Signal.new() :: Signal.Signal<()>

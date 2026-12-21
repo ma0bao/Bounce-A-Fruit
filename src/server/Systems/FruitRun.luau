@@ -92,6 +92,7 @@ local function sendState(player: Player)
 		juice = profile.juice,
 		upgrades = table.clone(profile.upgrades),
 		bestHeight = profile.bestHeight,
+		tutorialDone = profile.tutorialDone,
 		run = {
 			phase = run.phase,
 			legs = profile.legs,

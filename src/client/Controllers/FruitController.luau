@@ -335,6 +335,13 @@ function FruitController.pressSlam()
 			ClientState.Feedback:Fire(
 				if golden then "goldenBounce" elseif perfect then "perfect" else "good"
 			)
+			ClientState.Played:Fire("boing")
+			if perfect then
+				ClientState.Played:Fire("perfect")
+			end
+			if golden then
+				ClientState.Played:Fire("megaBounce")
+			end
 		end
 	end
 end
@@ -349,6 +356,7 @@ function FruitController.releaseSlam()
 	localCombo = 0
 	baseHeight = RunLogic.slamHeight(charge, RunLogic.level(upgrades(), "LegMaterial"))
 	launch(now, RunLogic.bounceHeight(baseHeight, false, false))
+	ClientState.Played:Fire("boing")
 end
 
 -- Drawing -------------------------------------------------------------------------
@@ -424,6 +432,7 @@ local function onSnapshot(snapshot: Types.StateSnapshot, _previous: Types.StateS
 			popLeg()
 		end
 		ClientState.Feedback:Fire("pop")
+		ClientState.Played:Fire("legPopped")
 	elseif sockets ~= slotCount or materialLevel ~= shownMaterial or run.legs ~= filled then
 		rebuildLegs(sockets, run.legs, materialLevel)
 	end

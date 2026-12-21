@@ -15,6 +15,7 @@ export type PlayerProfile = {
 	legs: number, -- legs still on the bouncer (popped legs stay off until repaired)
 	totalJuiced: number,
 	bestHeight: number,
+	tutorialDone: boolean, -- finished or skipped the first-time tutorial
 }
 
 -- "idle": on the table, hold Slam to start bouncing.
@@ -44,6 +45,7 @@ export type StateSnapshot = {
 	juice: number,
 	upgrades: UpgradeLevels,
 	bestHeight: number,
+	tutorialDone: boolean,
 	run: RunSnapshot,
 }
 
