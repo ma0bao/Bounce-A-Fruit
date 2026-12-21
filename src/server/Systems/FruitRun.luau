@@ -1,17 +1,16 @@
 --!strict
--- The core loop, server side: one run per player (design doc "Core loop").
---   hold Slam  -> ChargeStart; release -> Slam: launch at a height set by the charge
---   tap as it lands -> Reslam: keep it bouncing; perfect re-slams build a combo
---   every landing can pop a leg; under MIN_LEGS the fruit flops (bank half the pot)
---   every bounce adds to the pot; Catch banks all of it
---   Repair refits popped legs between runs
--- Also owns Juice spending (upgrades) and the state snapshot sent to clients.
+-- The bounce, server side (design doc "Core loop"). The fruit always hops on
+-- its stand. A tap any time during a hop turns the next landing into a BOING
+-- that pays Juice straight away; a tap in the Sweet Spot is a Perfect (2x),
+-- Perfects build a combo and fill Sugar Rush, a full meter launches a Mega
+-- Bounce, and its landing knocks the legs off for a few seconds (tap them for
+-- a bonus). Nothing is ever lost.
 --
--- Trust model: the client animates the fruit and reports input. The server
--- times the charge itself (ChargeStart to Slam), keeps its own clock for each
--- bounce, accepts a re-slam only near the moment its copy of the fruit lands
--- (with NETWORK_JITTER slack), rolls crits and leg pops itself, and computes
--- every payout and price.
+-- Lockstep clock: when the client starts bouncing it tells us (StartBounce)
+-- and both sides run the same hop chain from then on, using RunLogic.nextHop
+-- and a shared seed for Super BOINGs. The server keeps its own copy of the
+-- clock, accepts at most one tap per hop, checks Perfect claims against its
+-- own landing time (with NETWORK_JITTER slack), and computes every payout.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -20,34 +19,27 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage.Shared.Config)
 local Net = require(ReplicatedStorage.Shared.Net)
 local RunLogic = require(ReplicatedStorage.Shared.Util.RunLogic)
+local ShopLogic = require(ReplicatedStorage.Shared.Util.ShopLogic)
 local Types = require(ReplicatedStorage.Shared.Types)
 local PlayerData = require(script.Parent.PlayerData)
 local RateLimit = require(script.Parent.Parent.Util.RateLimit)
 
-type Run = {
-	phase: Types.RunPhase,
-	chargeStartedAt: number?, -- set while Slam is held (idle only)
-	baseHeight: number, -- slam height; every re-slam bounces this high before boosts
-	height: number, -- this bounce, after boosts
-	launchedAt: number,
-	flight: number,
-	crit: boolean, -- this bounce is a crit (its landing can't pop a leg)
-	goldenBounce: boolean,
-	overloadPending: boolean, -- the next landing follows a red-zone slam
-	pot: number,
-	combo: number,
-	bounces: number, -- counts up for the whole session, never resets
-	golden: boolean,
-	pops: number,
-	lastBank: number,
-	banks: number,
+type Chain = {
+	running: boolean,
+	seed: number,
+	state: RunLogic.HopState,
+	launchedAt: number, -- server clock time the current hop launched
+	tap: boolean?, -- tap queued for this hop's landing (true = Perfect)
+	megaUntil: number,
+	legWindowUntil: number,
+	legsCatchable: number,
 }
 
-local SETTLE_CHECK_INTERVAL = 0.1
-local MAX_CHARGE_HOLD = 10 -- seconds; a charge held longer is dropped
+local TICK = 0.1
+local MAX_CATCHUP_HOPS = 200 -- a player idle for a long time just restarts
 
 local rng = Random.new()
-local runs: { [Player]: Run } = {}
+local chains: { [Player]: Chain } = {}
 local leaderValues: { [Player]: { juice: IntValue, best: IntValue } } = {}
 
 local stateRemote: RemoteEvent
@@ -56,55 +48,43 @@ local FruitRun = {}
 
 -- Helpers ---------------------------------------------------------------------
 
-local function newRun(previous: Run?): Run
+local function newChain(now: number, running: boolean): Chain
 	return {
-		phase = "idle",
-		chargeStartedAt = nil,
-		baseHeight = 0,
-		height = 0,
-		launchedAt = 0,
-		flight = 0,
-		crit = false,
-		goldenBounce = false,
-		overloadPending = false,
-		pot = 0,
-		combo = 0,
-		golden = rng:NextNumber() < Config.GOLDEN_CHANCE,
-		-- Counters the client watches for changes carry over between runs.
-		bounces = if previous then previous.bounces else 0,
-		pops = if previous then previous.pops else 0,
-		lastBank = if previous then previous.lastBank else 0,
-		banks = if previous then previous.banks else 0,
+		running = running,
+		seed = rng:NextInteger(1, 2 ^ 30),
+		state = { hop = 0, height = Config.IDLE_HOP_HEIGHT, mega = false, combo = 0, sugar = 0 },
+		launchedAt = now,
+		tap = nil,
+		megaUntil = 0,
+		legWindowUntil = 0,
+		legsCatchable = 0,
 	}
-end
-
-local function sockets(profile: Types.PlayerProfile): number
-	return RunLogic.sockets(RunLogic.level(profile.upgrades, "Sockets"))
 end
 
 local function sendState(player: Player)
 	local profile = PlayerData.get(player)
-	local run = runs[player]
-	if not profile or not run then
+	local chain = chains[player]
+	if not profile or not chain then
 		return
 	end
+	local now = os.clock()
 	local snapshot: Types.StateSnapshot = {
 		juice = profile.juice,
 		upgrades = table.clone(profile.upgrades),
 		bestHeight = profile.bestHeight,
-		run = {
-			phase = run.phase,
-			legs = profile.legs,
-			pot = run.pot,
-			combo = run.combo,
-			bounces = run.bounces,
-			height = run.height,
-			crit = run.crit,
-			goldenBounce = run.goldenBounce,
-			golden = run.golden,
-			pops = run.pops,
-			lastBank = run.lastBank,
-			banks = run.banks,
+		equippedFruit = profile.equippedFruit,
+		ownedFruits = table.clone(profile.ownedFruits),
+		ripeness = table.clone(profile.ripeness),
+		fruitBounces = table.clone(profile.fruitBounces),
+		bounce = {
+			running = chain.running,
+			seed = chain.seed,
+			hop = chain.state.hop,
+			height = chain.state.height,
+			combo = chain.state.combo,
+			sugar = chain.state.sugar,
+			megaLeft = math.max(0, chain.megaUntil - now),
+			legsCatchable = if now < chain.legWindowUntil then chain.legsCatchable else 0,
 		},
 	}
 	stateRemote:FireClient(player, snapshot)
@@ -112,20 +92,80 @@ local function sendState(player: Player)
 	local values = leaderValues[player]
 	if values then
 		-- Display only. Nothing ever reads these back.
-		values.juice.Value = math.min(profile.juice, 2 ^ 53)
+		values.juice.Value = math.min(math.floor(profile.juice), 2 ^ 53)
 		values.best.Value = math.floor(profile.bestHeight)
 	end
 end
 
-local function bank(profile: Types.PlayerProfile, run: Run, amount: number)
-	local juice = math.floor(amount)
-	profile.juice += juice
-	profile.totalJuiced += juice
-	run.lastBank = juice
-	run.banks += 1
+local function pay(profile: Types.PlayerProfile, amount: number)
+	profile.juice += amount
+	profile.totalJuiced += amount
 end
 
--- A run starts only at a bounce table. Small slack for movement and lag.
+-- Run every hop whose landing (plus squash and jitter slack) is in the past.
+-- Returns true if anything was paid or changed that the client should hear.
+-- Finalizes every hop whose launch has passed. `slack` is how long past each
+-- launch we wait for a late tap (NETWORK_JITTER unless told otherwise).
+local function advance(
+	profile: Types.PlayerProfile,
+	chain: Chain,
+	now: number,
+	slack: number?
+): boolean
+	if not chain.running then
+		return false
+	end
+	local changed = false
+	local fruit = RunLogic.fruitStats(profile)
+	local fruitId = ShopLogic.fruitStats(profile).id
+	local legLevel = RunLogic.level(profile.upgrades, "LegMaterial")
+	local superLevel = RunLogic.level(profile.upgrades, "CritChance")
+	for _ = 1, MAX_CATCHUP_HOPS do
+		local state = chain.state
+		local hopTime = RunLogic.hopTime(state.height, state.mega)
+		if now <= chain.launchedAt + hopTime + (slack or Config.NETWORK_JITTER) then
+			return changed
+		end
+		local landedMega = state.mega
+		local nextLaunch = chain.launchedAt + hopTime
+		local outcome = RunLogic.nextHop(
+			state,
+			chain.tap,
+			chain.seed,
+			legLevel,
+			superLevel,
+			fruit,
+			nextLaunch < chain.megaUntil
+		)
+		chain.tap = nil
+		chain.launchedAt = nextLaunch
+		-- Bounce mastery: every fruit counts its own hops (Shiny, Golden, Rainbow).
+		profile.fruitBounces[fruitId] = (profile.fruitBounces[fruitId] or 0) + 1
+
+		if landedMega then
+			-- The Mega Bounce just landed: legs fly off and can be tapped.
+			chain.legWindowUntil = nextLaunch + Config.LEG_CATCH_WINDOW
+			chain.legsCatchable = RunLogic.sockets(RunLogic.level(profile.upgrades, "Sockets"))
+			changed = true
+		end
+		if outcome.mega then
+			chain.megaUntil = nextLaunch
+				+ RunLogic.flightTime(outcome.height, true)
+				+ Config.MEGA_DURATION
+		end
+		if outcome.kind == "boing" then
+			pay(profile, outcome.juice)
+			profile.bestHeight = math.max(profile.bestHeight, outcome.height)
+			changed = true
+		end
+	end
+	-- Fell far behind (e.g. a long pause): restart cleanly.
+	chain.launchedAt = now
+	chain.tap = nil
+	return true
+end
+
+-- A bounce can only start at a station.
 local function isAtTable(player: Player): boolean
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -144,230 +184,86 @@ local function isAtTable(player: Player): boolean
 	return false
 end
 
--- Launch one bounce: roll the crit, apply boosts, add to the pot.
-local function bounce(profile: Types.PlayerProfile, run: Run, now: number)
-	local crit = rng:NextNumber()
-		< RunLogic.critChance(RunLogic.level(profile.upgrades, "CritChance"))
-	local goldenBounce = RunLogic.isGoldenBounce(run.combo)
-	local height = RunLogic.bounceHeight(run.baseHeight, crit, goldenBounce)
-
-	run.phase = "airborne"
-	run.crit = crit
-	run.goldenBounce = goldenBounce
-	run.height = height
-	run.launchedAt = now
-	run.flight = RunLogic.flightTime(height)
-	run.bounces += 1
-	run.pot += RunLogic.bounceJuice(height, run.combo, crit, run.golden)
-	profile.bestHeight = math.max(profile.bestHeight, height)
-end
-
--- The fruit lands. Rolls for a popped leg; returns true if the fruit flopped.
-local function land(profile: Types.PlayerProfile, run: Run, landing: RunLogic.Landing): boolean
-	local chance = RunLogic.popChance(
-		landing,
-		run.overloadPending,
-		run.crit,
-		RunLogic.level(profile.upgrades, "Grip")
-	)
-	run.overloadPending = false
-	if profile.legs > 0 and rng:NextNumber() < chance then
-		profile.legs -= 1
-		run.pops += 1
-	end
-	if profile.legs < Config.MIN_LEGS then
-		bank(profile, run, run.pot * Config.FLOP_KEEP_FRACTION)
-		run.pot = 0
-		run.combo = 0
-		run.phase = "flopped"
-		return true
-	end
-	return false
-end
-
--- If nobody re-slammed in time, the server's copy of the fruit settles on the
--- table: a hard landing, the combo resets, and the run waits for a new slam.
--- Returns true if anything changed.
-local function resolveSettle(profile: Types.PlayerProfile, run: Run, now: number): boolean
-	if run.phase ~= "airborne" then
-		return false
-	end
-	if now - run.launchedAt <= RunLogic.settleTime(run.flight, Config.NETWORK_JITTER) then
-		return false
-	end
-	run.combo = 0
-	if not land(profile, run, "missed") then
-		run.phase = "idle"
-	end
-	return true
-end
-
 -- Remote handlers (validate first, then mutate) --------------------------------
 
-local function onChargeStart(player: Player)
-	if not RateLimit.allow(player, "ChargeStart", 4, 4) then
+local function onStartBounce(player: Player)
+	if not RateLimit.allow(player, "StartBounce", 1, 3) then
 		return
 	end
 	local profile = PlayerData.get(player)
-	local run = runs[player]
-	if not profile or not run then
+	local chain = chains[player]
+	if not profile or not chain then
 		return
 	end
-	if resolveSettle(profile, run, os.clock()) then
-		sendState(player)
-	end
-	if run.phase == "idle" and profile.legs >= Config.MIN_LEGS then
-		run.chargeStartedAt = os.clock()
-	end
-end
-
-local function onSlam(player: Player)
-	if not RateLimit.allow(player, "Slam", 4, 4) then
-		return
-	end
-	local profile = PlayerData.get(player)
-	local run = runs[player]
-	if not profile or not run then
-		return
-	end
-	local startedAt = run.chargeStartedAt
-	run.chargeStartedAt = nil
 	local now = os.clock()
-	if not startedAt or run.phase ~= "idle" or profile.legs < Config.MIN_LEGS then
-		return
-	end
-	local held = now - startedAt
-	if held > MAX_CHARGE_HOLD or not isAtTable(player) then
+	advance(profile, chain, now) -- bank anything owed before restarting
+	if not isAtTable(player) then
+		chain.running = false
 		sendState(player)
 		return
 	end
-
-	-- The server times the hold itself; the client never says how charged it was.
-	local charge = RunLogic.chargeFromHold(held)
-	run.baseHeight = RunLogic.slamHeight(charge, RunLogic.level(profile.upgrades, "LegMaterial"))
-	run.overloadPending = RunLogic.isOverload(charge)
-	run.combo = 0
-	bounce(profile, run, now)
+	local fresh = newChain(now, true)
+	-- The seed is kept, so a client that restarts before it hears back from us
+	-- still rolls the same Super BOINGs. (It already knows the seed anyway.)
+	fresh.seed = chain.seed
+	-- Progress carries over a restart: combo, Sugar Rush and an active rush.
+	fresh.state.combo = chain.state.combo
+	fresh.state.sugar = chain.state.sugar
+	fresh.megaUntil = chain.megaUntil
+	chains[player] = fresh
 	sendState(player)
 end
 
-local function onReslam(player: Player, perfect: unknown)
-	if not RateLimit.allow(player, "Reslam", 6, 3) then
+local function onTap(player: Player, perfect: unknown, hop: unknown)
+	if not RateLimit.allow(player, "Tap", 12, 6) then
 		return
 	end
-	if typeof(perfect) ~= "boolean" then
+	if typeof(perfect) ~= "boolean" or typeof(hop) ~= "number" or hop ~= hop then
 		return
 	end
 	local profile = PlayerData.get(player)
-	local run = runs[player]
-	if not profile or not run then
+	local chain = chains[player]
+	if not profile or not chain or not chain.running then
 		return
 	end
-
 	local now = os.clock()
-	if resolveSettle(profile, run, now) then
-		-- Too late: the fruit already settled. Tell the client.
+	local changed = advance(profile, chain, now)
+	-- The tap names the hop it is for. If the client has already launched the
+	-- next hop but we are still holding the last one open for late taps, close
+	-- it now, as long as it has landed on our clock, so the tap lands on the
+	-- right hop.
+	if hop == chain.state.hop + 1 then
+		changed = advance(profile, chain, now, -Config.DWELL) or changed
+	end
+	if changed then
 		sendState(player)
-		return
 	end
-	if run.phase ~= "airborne" then
-		return
+	if hop ~= chain.state.hop or chain.tap ~= nil then
+		return -- for a hop that's gone or not started, or a second tap
 	end
-
-	local sweet = RunLogic.sweetSpot(
-		RunLogic.level(profile.upgrades, "SweetSpot"),
-		profile.legs,
-		sockets(profile)
-	)
-	local result =
-		RunLogic.classifyTap(now - run.launchedAt, run.flight, sweet, Config.NETWORK_JITTER)
-	if result == "early" or result == "late" then
-		return
-	end
-	-- The client says whether it saw a perfect tap; we accept that claim only
-	-- if our own timing (with jitter slack) also calls it perfect.
-	local isPerfect = perfect and result == "perfect"
-	if land(profile, run, if isPerfect then "perfect" else "good") then
-		sendState(player)
-		return
-	end
-	run.combo = if isPerfect then run.combo + 1 else 0
-	bounce(profile, run, now)
-	sendState(player)
+	-- Accept the client's Perfect only if our own clock agrees (with slack).
+	local landing = chain.launchedAt + RunLogic.flightTime(chain.state.height, chain.state.mega)
+	local fruit = RunLogic.fruitStats(profile)
+	local sweet = RunLogic.sweetSpot(RunLogic.level(profile.upgrades, "SweetSpot"), fruit)
+	chain.tap = perfect and RunLogic.isPerfectTap(now - landing, sweet, Config.NETWORK_JITTER)
 end
 
-local function onCatch(player: Player)
-	if not RateLimit.allow(player, "Catch", 2, 2) then
+local function onCatchLeg(player: Player)
+	if not RateLimit.allow(player, "CatchLeg", 10, 8) then
 		return
 	end
 	local profile = PlayerData.get(player)
-	local run = runs[player]
-	if not profile or not run then
+	local chain = chains[player]
+	if not profile or not chain then
 		return
 	end
-	resolveSettle(profile, run, os.clock())
-	if run.phase == "flopped" or run.pot <= 0 then
-		sendState(player)
+	local now = os.clock()
+	advance(profile, chain, now)
+	if now > chain.legWindowUntil + Config.NETWORK_JITTER or chain.legsCatchable <= 0 then
 		return
 	end
-	bank(profile, run, run.pot)
-	runs[player] = newRun(run)
-	sendState(player)
-end
-
-local function onRepair(player: Player)
-	if not RateLimit.allow(player, "Repair", 2, 2) then
-		return
-	end
-	local profile = PlayerData.get(player)
-	local run = runs[player]
-	if not profile or not run then
-		return
-	end
-	resolveSettle(profile, run, os.clock())
-	if run.phase == "airborne" then
-		return
-	end
-	local missing = sockets(profile) - profile.legs
-	if missing <= 0 then
-		return
-	end
-	-- Pay what you can; a broke player still gets their legs back.
-	profile.juice -= math.min(profile.juice, RunLogic.repairCost(missing))
-	profile.legs = sockets(profile)
-	if run.phase == "flopped" then
-		runs[player] = newRun(run)
-	end
-	sendState(player)
-end
-
-local function onBuyUpgrade(player: Player, id: unknown)
-	if not RateLimit.allow(player, "BuyUpgrade", 4, 4) then
-		return
-	end
-	if typeof(id) ~= "string" or #id > 32 then
-		return
-	end
-	if (Config.UPGRADES :: any)[id] == nil then
-		return
-	end
-	local profile = PlayerData.get(player)
-	if not profile then
-		return
-	end
-
-	local level = profile.upgrades[id] or 0
-	local cost = RunLogic.upgradeCost(id, level)
-	if cost == nil or profile.juice < cost then
-		sendState(player) -- resync a client that thought it could afford it
-		return
-	end
-
-	local socketsBefore = sockets(profile)
-	profile.juice -= cost
-	profile.upgrades[id] = level + 1
-	-- New sockets come with legs in them.
-	profile.legs += sockets(profile) - socketsBefore
+	chain.legsCatchable -= 1
+	pay(profile, Config.LEG_CATCH_BONUS * RunLogic.fruitStats(profile).value)
 	sendState(player)
 end
 
@@ -385,7 +281,7 @@ local function onProfileLoaded(player: Player, _profile: Types.PlayerProfile)
 	leaderstats.Parent = player
 	leaderValues[player] = { juice = juice, best = best }
 
-	runs[player] = newRun(nil)
+	chains[player] = newChain(os.clock(), false)
 	sendState(player)
 end
 
@@ -393,6 +289,16 @@ end
 
 function FruitRun.sendState(player: Player)
 	sendState(player)
+end
+
+-- Settle the bounce with the current stats. FruitStand calls this before any
+-- purchase or equip changes them, so client and server switch together.
+function FruitRun.settle(player: Player)
+	local profile = PlayerData.get(player)
+	local chain = chains[player]
+	if profile and chain then
+		advance(profile, chain, os.clock())
+	end
 end
 
 function FruitRun.grantJuice(player: Player, amount: number)
@@ -411,34 +317,38 @@ function FruitRun.setAllUpgrades(player: Player, toMax: boolean)
 	for id, def in Config.UPGRADES :: any do
 		profile.upgrades[id] = if toMax then def.maxLevel else nil
 	end
-	profile.legs = sockets(profile)
 	sendState(player)
+end
+
+function FruitRun.fillSugar(player: Player)
+	local chain = chains[player]
+	if chain then
+		chain.state.sugar = 1 - Config.SUGAR_PER_PERFECT
+		sendState(player)
+	end
 end
 
 function FruitRun.init()
 	stateRemote = Net.event("StateSnapshot")
-	Net.event("ChargeStart").OnServerEvent:Connect(onChargeStart)
-	Net.event("Slam").OnServerEvent:Connect(onSlam)
-	Net.event("Reslam").OnServerEvent:Connect(onReslam)
-	Net.event("Catch").OnServerEvent:Connect(onCatch)
-	Net.event("Repair").OnServerEvent:Connect(onRepair)
-	Net.event("BuyUpgrade").OnServerEvent:Connect(onBuyUpgrade)
+	Net.event("StartBounce").OnServerEvent:Connect(onStartBounce)
+	Net.event("Tap").OnServerEvent:Connect(onTap)
+	Net.event("CatchLeg").OnServerEvent:Connect(onCatchLeg)
 	PlayerData.ProfileLoaded:Connect(onProfileLoaded)
 end
 
 function FruitRun.start()
 	Players.PlayerRemoving:Connect(function(player)
-		runs[player] = nil
+		chains[player] = nil
 		leaderValues[player] = nil
 	end)
 
-	-- Settle fruit for players who simply stop tapping.
+	-- Pay out hops for everyone, tapping or not.
 	while true do
-		task.wait(SETTLE_CHECK_INTERVAL)
+		task.wait(TICK)
 		local now = os.clock()
-		for player, run in runs do
+		for player, chain in chains do
 			local profile = PlayerData.get(player)
-			if profile and resolveSettle(profile, run, now) then
+			if profile and advance(profile, chain, now) then
 				sendState(player)
 			end
 		end

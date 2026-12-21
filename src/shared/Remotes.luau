@@ -1,32 +1,35 @@
 --!strict
 -- The one list of remote names. The server creates these at startup (see Net).
---   ChargeStart()            client -> server  started holding Slam (server times the hold)
---   Slam()                   client -> server  released Slam
---   Reslam(perfect: boolean) client -> server  tapped as the fruit lands
---   Catch()                  client -> server  bank the pot
---   Repair()                 client -> server  refit popped legs between runs
---   BuyUpgrade(id: string)   client -> server
+--   StartBounce()            client -> server  the fruit starts hopping on a stand
+--   Tap(perfect: boolean, hop: number)  client -> server  turn hop `hop`'s landing into a BOING
+--   CatchLeg()               client -> server  tapped a flying leg after a Mega Bounce
+--   BuyUpgrade(id: string)   client -> server  (at the Fruit Stand)
+--   BuyFruit(id: string)     client -> server  (at the Fruit Stand)
+--   EquipFruit(id: string)   client -> server  (anywhere, fruits you own)
+--   BuyRipeness(id: string)  client -> server  (at the Fruit Stand)
 --   StateSnapshot(snapshot)  server -> client
 
 export type RemoteName =
-	"ChargeStart"
-	| "Slam"
-	| "Reslam"
-	| "Catch"
-	| "Repair"
+	"StartBounce"
+	| "Tap"
+	| "CatchLeg"
 	| "BuyUpgrade"
+	| "BuyFruit"
+	| "EquipFruit"
+	| "BuyRipeness"
 	| "StateSnapshot"
 export type DevRemoteName = "DevCommand"
 
 local Remotes = {}
 
 Remotes.NAMES = table.freeze({
-	"ChargeStart",
-	"Slam",
-	"Reslam",
-	"Catch",
-	"Repair",
+	"StartBounce",
+	"Tap",
+	"CatchLeg",
 	"BuyUpgrade",
+	"BuyFruit",
+	"EquipFruit",
+	"BuyRipeness",
 	"StateSnapshot",
 }) :: { RemoteName }
 

@@ -1,9 +1,9 @@
 --!strict
--- HUD: Juice, the run's pot, the charge meter, Slam / Catch / Repair buttons,
--- upgrades and feedback pop-ups. Renders server snapshots; requests actions.
---   Catch: the button, E, gamepad Y.   Repair: the button, R, gamepad X.
+-- HUD: Juice, combo, the Sugar Rush meter, a TAP! prompt in the Perfect
+-- window, the BOING button on touch screens, feedback pop-ups. Upgrades are bought at the Fruit Stand (ShopController).
+-- Renders server snapshots; requests actions.
 
-local ContextActionService = game:GetService("ContextActionService")
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -12,7 +12,6 @@ local UserInputService = game:GetService("UserInputService")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local Format = require(ReplicatedStorage.Shared.Util.Format)
-local Net = require(ReplicatedStorage.Shared.Net)
 local RunLogic = require(ReplicatedStorage.Shared.Util.RunLogic)
 local Types = require(ReplicatedStorage.Shared.Types)
 local ClientState = require(script.Parent.Parent.ClientState)
@@ -21,31 +20,26 @@ local FruitController = require(script.Parent.FruitController)
 local FONT = Enum.Font.FredokaOne
 local INK = Color3.fromRGB(40, 30, 30)
 local CREAM = Color3.fromRGB(255, 248, 232)
-local GREEN = Color3.fromRGB(70, 200, 90)
+local GREEN = Color3.fromRGB(70, 220, 100)
 local GOLD = Color3.fromRGB(255, 196, 40)
-local RED = Color3.fromRGB(230, 70, 60)
-local BLUE = Color3.fromRGB(90, 120, 220)
-local GREY = Color3.fromRGB(110, 110, 125)
-
-local catchRemote: RemoteEvent
-local repairRemote: RemoteEvent
-local buyRemote: RemoteEvent
+local PINK = Color3.fromRGB(255, 95, 170)
 
 local gui: ScreenGui
 local juiceLabel: TextLabel
+local juiceScale: UIScale
 local runLabel: TextLabel
-local goldenTag: TextLabel
-local catchButton: TextButton
-local repairButton: TextButton
-local meter: Frame
-local meterFill: Frame
+local sugarFill: Frame
+local sugarLabel: TextLabel
+local tapPrompt: TextLabel
+local tapScale: UIScale
+local rushBanner: TextLabel
 local feedbackLabel: TextLabel
 local feedbackScale: UIScale
 local hintLabel: TextLabel
-local upgradeButtons: { [string]: TextButton } = {}
 
 local feedbackToken = 0
-local bouncesForHint = 0
+local boingsForHint = 0
+local shownSugar = 0
 
 local HudController = {}
 
@@ -69,6 +63,12 @@ local function limit(parent: Instance, maxSize: Vector2)
 	local c = Instance.new("UISizeConstraint")
 	c.MaxSize = maxSize
 	c.Parent = parent
+end
+
+local function scaler(parent: Instance): UIScale
+	local s = Instance.new("UIScale")
+	s.Parent = parent
+	return s
 end
 
 local function label(props: { [string]: any }): TextLabel
@@ -95,8 +95,8 @@ local function button(props: { [string]: any }): TextButton
 	for key, value in props do
 		(b :: any)[key] = value
 	end
-	corner(b, 12)
-	stroke(b, 2)
+	corner(b, 14)
+	stroke(b, 3)
 	local padding = Instance.new("UIPadding")
 	padding.PaddingLeft = UDim.new(0.06, 0)
 	padding.PaddingRight = UDim.new(0.06, 0)
@@ -104,6 +104,11 @@ local function button(props: { [string]: any }): TextButton
 	padding.PaddingBottom = UDim.new(0.12, 0)
 	padding.Parent = b
 	return b
+end
+
+local function punch(s: UIScale, amount: number)
+	s.Scale = amount
+	TweenService:Create(s, TweenInfo.new(0.2, Enum.EasingStyle.Back), { Scale = 1 }):Play()
 end
 
 local function build()
@@ -115,7 +120,7 @@ local function build()
 	gui.ResetOnSpawn = false
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
-	-- Juice and run stats, top centre.
+	-- Juice and combo, top centre.
 	juiceLabel = label({
 		Name = "Juice",
 		AnchorPoint = Vector2.new(0.5, 0),
@@ -126,156 +131,122 @@ local function build()
 		Parent = gui,
 	})
 	limit(juiceLabel, Vector2.new(420, 64))
+	juiceScale = scaler(juiceLabel)
 
 	runLabel = label({
 		Name = "Run",
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0.09, 8),
-		Size = UDim2.new(0.7, 0, 0.045, 0),
+		Size = UDim2.new(0.5, 0, 0.045, 0),
 		Text = "",
 		Parent = gui,
 	})
-	limit(runLabel, Vector2.new(720, 36))
+	limit(runLabel, Vector2.new(520, 36))
 
-	goldenTag = label({
-		Name = "Golden",
+	-- Sugar Rush meter, right edge.
+	local meter = Instance.new("Frame")
+	meter.Name = "SugarRushMeter"
+	meter.AnchorPoint = Vector2.new(1, 0.5)
+	meter.Position = UDim2.new(1, -16, 0.42, 0)
+	meter.Size = UDim2.new(0, 34, 0.38, 0)
+	meter.BackgroundColor3 = Color3.fromRGB(40, 30, 50)
+	meter.BackgroundTransparency = 0.25
+	meter.Parent = gui
+	corner(meter, 12)
+	stroke(meter, 3)
+	CollectionService:AddTag(meter, "SugarRushMeter")
+	sugarFill = Instance.new("Frame")
+	sugarFill.Name = "Fill"
+	sugarFill.AnchorPoint = Vector2.new(0, 1)
+	sugarFill.Position = UDim2.fromScale(0, 1)
+	sugarFill.Size = UDim2.fromScale(1, 0)
+	sugarFill.BackgroundColor3 = PINK
+	sugarFill.BorderSizePixel = 0
+	sugarFill.Parent = meter
+	corner(sugarFill, 12)
+	local rainbow = Instance.new("UIGradient")
+	rainbow.Rotation = 90
+	rainbow.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 80, 80)),
+		ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255, 200, 60)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(90, 230, 110)),
+		ColorSequenceKeypoint.new(0.75, Color3.fromRGB(80, 160, 255)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(200, 90, 255)),
+	})
+	rainbow.Parent = sugarFill
+	sugarLabel = label({
+		Name = "Label",
+		-- Right-aligned under the meter so it never runs off the screen edge.
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 1, 6),
+		Size = UDim2.new(0, 110, 0, 22),
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Text = "Sugar Rush",
+		TextColor3 = PINK,
+		Parent = meter,
+	})
+
+	-- TAP! prompt in the Perfect window, just under the middle.
+	tapPrompt = label({
+		Name = "TapPrompt",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.62),
+		Size = UDim2.fromScale(0.22, 0.09),
+		Text = "TAP!",
+		TextColor3 = GREEN,
+		Visible = false,
+		Parent = gui,
+	})
+	limit(tapPrompt, Vector2.new(260, 90))
+	tapScale = scaler(tapPrompt)
+
+	-- Sugar Rush banner while the Mega rush lasts.
+	rushBanner = label({
+		Name = "RushBanner",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0.14, 8),
-		Size = UDim2.new(0.3, 0, 0.04, 0),
-		Text = `GOLDEN APPLE x{Config.GOLDEN_MULTIPLIER}`,
-		TextColor3 = GOLD,
+		Position = UDim2.fromScale(0.5, 0.15),
+		Size = UDim2.fromScale(0.5, 0.07),
+		Text = `SUGAR RUSH! x{Config.MEGA_JUICE_MULTIPLIER} JUICE`,
+		TextColor3 = PINK,
 		Visible = false,
 		Parent = gui,
 	})
 
-	-- Slam (bottom right, phones only) with the charge meter beside it.
-	local right = Instance.new("Frame")
-	right.Name = "Right"
-	right.BackgroundTransparency = 1
-	right.AnchorPoint = Vector2.new(1, 1)
-	right.Position = UDim2.new(1, -16, 1, -16)
-	right.Size = UDim2.new(0.3, 0, 0.36, 0)
-	right.Parent = gui
-	limit(right, Vector2.new(300, 260))
-
-	meter = Instance.new("Frame")
-	meter.Name = "ChargeMeter"
-	meter.AnchorPoint = Vector2.new(1, 1)
-	meter.Position = UDim2.new(0, -10, 1, 0)
-	meter.Size = UDim2.new(0, 28, 1, 0)
-	meter.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
-	meter.BackgroundTransparency = 0.3
-	meter.Visible = false
-	meter.Parent = right
-	corner(meter, 8)
-	stroke(meter, 2)
-	local redZone = Instance.new("Frame")
-	redZone.Name = "RedZone"
-	redZone.BackgroundColor3 = RED
-	redZone.BackgroundTransparency = 0.5
-	redZone.BorderSizePixel = 0
-	redZone.Size = UDim2.fromScale(1, 1 - Config.RED_ZONE)
-	redZone.Parent = meter
-	corner(redZone, 8)
-	meterFill = Instance.new("Frame")
-	meterFill.Name = "Fill"
-	meterFill.AnchorPoint = Vector2.new(0, 1)
-	meterFill.Position = UDim2.fromScale(0, 1)
-	meterFill.Size = UDim2.fromScale(1, 0)
-	meterFill.BackgroundColor3 = GREEN
-	meterFill.BorderSizePixel = 0
-	meterFill.Parent = meter
-	corner(meterFill, 8)
-
+	-- BOING button, bottom right, phones and tablets.
 	if touch then
-		local slamButton = button({
-			Name = "Slam",
-			Size = UDim2.fromScale(1, 1),
-			BackgroundColor3 = RED,
-			Text = "SLAM",
-			Parent = right,
+		local boing = button({
+			Name = "BoingButton",
+			AnchorPoint = Vector2.new(1, 1),
+			Position = UDim2.new(1, -20, 1, -20),
+			Size = UDim2.fromScale(0.22, 0.22),
+			BackgroundColor3 = PINK,
+			Text = "BOING!",
+			Parent = gui,
 		})
-		slamButton.InputBegan:Connect(function(input)
+		local aspect = Instance.new("UIAspectRatioConstraint")
+		aspect.AspectRatio = 1
+		aspect.Parent = boing
+		limit(boing, Vector2.new(180, 180))
+		corner(boing, 90)
+		CollectionService:AddTag(boing, "BoingButton")
+		local boingScale = scaler(boing)
+		boing.InputBegan:Connect(function(input)
 			if
 				input.UserInputType == Enum.UserInputType.Touch
 				or input.UserInputType == Enum.UserInputType.MouseButton1
 			then
-				FruitController.pressSlam()
+				FruitController.press()
+				punch(boingScale, 0.9)
 			end
 		end)
-		slamButton.InputEnded:Connect(function(input)
+		boing.InputEnded:Connect(function(input)
 			if
 				input.UserInputType == Enum.UserInputType.Touch
 				or input.UserInputType == Enum.UserInputType.MouseButton1
 			then
-				FruitController.releaseSlam()
+				FruitController.release()
 			end
 		end)
-	end
-
-	-- Catch and Repair, bottom left.
-	local left = Instance.new("Frame")
-	left.Name = "Left"
-	left.BackgroundTransparency = 1
-	left.AnchorPoint = Vector2.new(0, 1)
-	left.Position = UDim2.new(0, 16, 1, -16)
-	left.Size = UDim2.new(0.28, 0, 0.24, 0)
-	left.Parent = gui
-	limit(left, Vector2.new(280, 170))
-
-	catchButton = button({
-		Name = "Catch",
-		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.fromScale(0, 1),
-		Size = UDim2.fromScale(1, 0.55),
-		BackgroundColor3 = GREEN,
-		Text = if touch then "Catch!" else "Catch! (E)",
-		Parent = left,
-	})
-	catchButton.Activated:Connect(function()
-		HudController.catch()
-	end)
-
-	repairButton = button({
-		Name = "Repair",
-		Position = UDim2.fromScale(0, 0),
-		Size = UDim2.fromScale(1, 0.4),
-		BackgroundColor3 = Color3.fromRGB(230, 150, 50),
-		Text = "Repair legs",
-		Visible = false,
-		Parent = left,
-	})
-	repairButton.Activated:Connect(function()
-		HudController.repair()
-	end)
-
-	-- Upgrades, left middle.
-	local shop = Instance.new("Frame")
-	shop.Name = "Upgrades"
-	shop.BackgroundTransparency = 1
-	shop.AnchorPoint = Vector2.new(0, 0.5)
-	shop.Position = UDim2.new(0, 12, 0.42, 0)
-	shop.Size = UDim2.new(0.24, 0, 0.42, 0)
-	shop.Parent = gui
-	limit(shop, Vector2.new(240, 280))
-	local list = Instance.new("UIListLayout")
-	list.Padding = UDim.new(0.02, 0)
-	list.SortOrder = Enum.SortOrder.LayoutOrder
-	list.Parent = shop
-
-	for order, id in Config.UPGRADE_ORDER do
-		local b = button({
-			Name = id,
-			LayoutOrder = order,
-			Size = UDim2.fromScale(1, 0.18),
-			BackgroundColor3 = BLUE,
-			Text = id,
-			Parent = shop,
-		})
-		b.Activated:Connect(function()
-			buyRemote:FireServer(id)
-		end)
-		upgradeButtons[id] = b
 	end
 
 	-- Feedback pop-up, upper middle.
@@ -283,13 +254,12 @@ local function build()
 		Name = "Feedback",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.3),
-		Size = UDim2.fromScale(0.5, 0.08),
+		Size = UDim2.fromScale(0.5, 0.09),
 		Text = "",
 		Visible = false,
 		Parent = gui,
 	})
-	feedbackScale = Instance.new("UIScale")
-	feedbackScale.Parent = feedbackLabel
+	feedbackScale = scaler(feedbackLabel)
 
 	-- First-time hint, bottom centre.
 	hintLabel = label({
@@ -298,8 +268,8 @@ local function build()
 		Position = UDim2.new(0.5, 0, 1, -12),
 		Size = UDim2.fromScale(0.42, 0.05),
 		Text = if touch
-			then "Walk to a table. Hold SLAM, release to bounce. Tap SLAM as it lands."
-			else "Walk to a table. Hold Space or click, release to slam. Tap again as it lands.",
+			then "Walk to a bounce stand and tap BOING! Tap when the ring hits the fruit for PERFECT!"
+			else "Walk to a bounce stand and click or press Space! Tap when the ring hits the fruit for PERFECT!",
 		TextColor3 = CREAM,
 		Parent = gui,
 	})
@@ -309,28 +279,22 @@ end
 
 -- Feedback ----------------------------------------------------------------------
 
-local FEEDBACK: { [string]: { text: string, color: Color3 } } = {
-	perfect = { text = "PERFECT!", color = Color3.fromRGB(90, 255, 130) },
-	good = { text = "Re-slam!", color = Color3.new(1, 1, 1) },
-	crit = { text = `BOING! CRIT x{Config.CRIT_MULTIPLIER}`, color = GOLD },
-	goldenBounce = { text = "GOLDEN BOUNCE!", color = GOLD },
-	pop = { text = "A leg popped off!", color = RED },
-	flop = { text = "Flop!", color = RED },
-	settle = { text = "Missed! Combo lost", color = CREAM },
-	noTable = { text = "Walk up to a bounce table!", color = CREAM },
-	needRepair = { text = "Too few legs! Repair first", color = RED },
+local FEEDBACK: { [string]: { text: string, color: Color3, size: number } } = {
+	perfect = { text = "PERFECT!", color = GREEN, size = 1.4 },
+	good = { text = "BOING!", color = Color3.new(1, 1, 1), size = 1.2 },
+	super = { text = `SUPER BOING! x{Config.SUPER_MULTIPLIER}`, color = GOLD, size = 1.7 },
+	mega = { text = "MEGA BOUNCE!!", color = PINK, size = 1.9 },
+	noTable = { text = "Walk up to a bounce stand!", color = CREAM, size = 1.1 },
 }
 
-local function pop(text: string, color: Color3)
+local function pop(text: string, color: Color3, size: number)
 	feedbackToken += 1
 	local token = feedbackToken
 	feedbackLabel.Text = text
 	feedbackLabel.TextColor3 = color
 	feedbackLabel.Visible = true
-	feedbackScale.Scale = 1.35
-	TweenService:Create(feedbackScale, TweenInfo.new(0.18, Enum.EasingStyle.Back), { Scale = 1 })
-		:Play()
-	task.delay(1, function()
+	punch(feedbackScale, size)
+	task.delay(0.9, function()
 		if feedbackToken == token then
 			feedbackLabel.Visible = false
 		end
@@ -345,16 +309,16 @@ local function onFeedback(kind: ClientState.FeedbackKind)
 	local text = entry.text
 	if kind == "perfect" then
 		local snapshot = ClientState.snapshot
-		local combo = if snapshot then snapshot.run.combo + 1 else 1
+		local combo = if snapshot then snapshot.bounce.combo + 1 else 1
 		if combo > 1 then
-			text = `PERFECT! x{string.format("%.1f", RunLogic.comboMultiplier(combo))}`
+			text = `PERFECT x{combo}!`
 		end
 	end
-	pop(text, entry.color)
+	pop(text, entry.color, entry.size)
 
-	if kind == "perfect" or kind == "good" then
-		bouncesForHint += 1
-		if bouncesForHint == 5 then
+	if kind ~= "noTable" then
+		boingsForHint += 1
+		if boingsForHint == 6 then
 			TweenService:Create(
 				hintLabel,
 				TweenInfo.new(1),
@@ -366,129 +330,75 @@ end
 
 -- Rendering ---------------------------------------------------------------------
 
-local function describeUpgrade(id: string, level: number): string
-	if id == "LegMaterial" then
-		return RunLogic.legMaterial(level).name
-	elseif id == "Sockets" then
-		return `{RunLogic.sockets(level)} legs`
-	elseif id == "Grip" then
-		return `-{math.round(level * Config.GRIP_PER_LEVEL * 100)}% pops`
-	elseif id == "SweetSpot" then
-		return `{math.round((Config.SWEET_SPOT + level * Config.SWEET_SPOT_PER_LEVEL) * 1000)} ms`
-	elseif id == "CritChance" then
-		return `{math.round(RunLogic.critChance(level) * 100)}% crit`
+local function setSugar(fill: number)
+	shownSugar = fill
+	TweenService:Create(
+		sugarFill,
+		TweenInfo.new(0.25, Enum.EasingStyle.Quad),
+		{ Size = UDim2.fromScale(1, fill) }
+	):Play()
+	sugarLabel.Text = if fill >= 0.8 then "Almost!" else "Sugar Rush"
+end
+
+-- "Combo x1.3 · Best 42 studs". The combo comes from the live bounce, so it
+-- clears as soon as a hop goes untapped.
+local shownCombo = -1
+local function renderRunLine()
+	local combo = FruitController.getCombo()
+	shownCombo = combo
+	local parts = {}
+	if combo > 1 then
+		table.insert(parts, `Combo x{string.format("%.1f", RunLogic.comboMultiplier(combo))}`)
 	end
-	return ""
+	local best = if ClientState.snapshot then ClientState.snapshot.bestHeight else 0
+	table.insert(parts, `Best {math.floor(best)} studs`)
+	runLabel.Text = table.concat(parts, "  ·  ")
 end
 
 local function render(snapshot: Types.StateSnapshot, previous: Types.StateSnapshot?)
-	local run = snapshot.run
-	local sockets = RunLogic.sockets(RunLogic.level(snapshot.upgrades, "Sockets"))
-
-	juiceLabel.Text = `{Format.short(snapshot.juice)} Juice`
-
-	local parts = {
-		`Pot {Format.short(math.floor(run.pot))}`,
-		`Legs {run.legs}/{sockets}`,
-	}
-	if run.combo > 0 then
-		table.insert(parts, `Combo x{string.format("%.1f", RunLogic.comboMultiplier(run.combo))}`)
-	end
-	table.insert(parts, `Best {math.floor(snapshot.bestHeight)} studs`)
-	runLabel.Text = table.concat(parts, "  ·  ")
-	goldenTag.Visible = run.golden
-
-	local touch = UserInputService.TouchEnabled
-	local missing = sockets - run.legs
-	repairButton.Visible = missing > 0 and run.phase ~= "airborne"
-	local repairCost = math.min(snapshot.juice, RunLogic.repairCost(missing))
-	local repairText = if repairCost > 0
-		then `Repair legs: {Format.short(repairCost)}`
-		else "Repair legs: free"
-	repairButton.Text = if touch then repairText else `{repairText} (R)`
-
-	local catchText = if run.pot > 0
-		then `Catch! +{Format.short(math.floor(run.pot))}`
-		else "Catch!"
-	catchButton.Text = if touch then catchText else `{catchText} (E)`
-
-	for id, b in upgradeButtons do
-		local def = (Config.UPGRADES :: any)[id]
-		local level = snapshot.upgrades[id] or 0
-		local cost = RunLogic.upgradeCost(id, level)
-		local now = describeUpgrade(id, level)
-		if cost then
-			b.Text = `{def.displayName} ({now})\nNext: {Format.short(cost)}`
-			b.BackgroundColor3 = if snapshot.juice >= cost then BLUE else GREY
-		else
-			b.Text = `{def.displayName} ({now})\nMAX`
-			b.BackgroundColor3 = Color3.fromRGB(150, 110, 200)
-		end
+	juiceLabel.Text = `{Format.short(math.floor(snapshot.juice))} Juice`
+	if previous and math.floor(snapshot.juice) > math.floor(previous.juice) then
+		punch(juiceScale, 1.12)
 	end
 
-	if previous and run.banks > previous.run.banks then
-		if run.phase == "flopped" then
-			pop(`Flop! Banked half: +{Format.short(run.lastBank)}`, RED)
-		else
-			pop(`+{Format.short(run.lastBank)} Juice!`, GREEN)
-		end
+	local bounce = snapshot.bounce
+	renderRunLine()
+
+	if math.abs(bounce.sugar - shownSugar) > 1e-3 then
+		setSugar(bounce.sugar)
 	end
 end
 
-local function updateMeter()
-	local charge = FruitController.getCharge()
-	meter.Visible = charge ~= nil
-	if charge then
-		meterFill.Size = UDim2.fromScale(1, charge)
-		meterFill.BackgroundColor3 = if RunLogic.isOverload(charge) then RED else GREEN
+local lastTiming: string? = nil
+
+local function everyFrame()
+	local timing = FruitController.getTiming()
+	local show = timing == "perfect"
+	if show and lastTiming ~= "perfect" then
+		punch(tapScale, 1.5)
 	end
-end
-
--- Actions -----------------------------------------------------------------------
-
-function HudController.catch()
-	local snapshot = ClientState.snapshot
-	if not snapshot or snapshot.run.pot <= 0 or snapshot.run.phase == "flopped" then
-		return
+	tapPrompt.Visible = show
+	lastTiming = timing
+	if FruitController.getCombo() ~= shownCombo then
+		renderRunLine()
 	end
-	catchRemote:FireServer()
-	ClientState.ResetFruit:Fire()
-end
-
-function HudController.repair()
-	repairRemote:FireServer()
+	rushBanner.Visible = os.clock() < ClientState.megaUntil
 end
 
 -- Lifecycle ---------------------------------------------------------------------
 
 function HudController.init()
-	catchRemote = Net.event("Catch")
-	repairRemote = Net.event("Repair")
-	buyRemote = Net.event("BuyUpgrade")
 	build()
 	ClientState.Changed:Connect(render)
 	ClientState.Feedback:Connect(onFeedback)
+	ClientState.SugarRush:Connect(setSugar)
 	if ClientState.snapshot then
 		render(ClientState.snapshot, nil)
 	end
 end
 
 function HudController.start()
-	ContextActionService:BindAction("Catch", function(_, inputState)
-		if inputState == Enum.UserInputState.Begin then
-			HudController.catch()
-		end
-		return Enum.ContextActionResult.Sink
-	end, false, Enum.KeyCode.E, Enum.KeyCode.ButtonY)
-
-	ContextActionService:BindAction("Repair", function(_, inputState)
-		if inputState == Enum.UserInputState.Begin then
-			HudController.repair()
-		end
-		return Enum.ContextActionResult.Sink
-	end, false, Enum.KeyCode.R, Enum.KeyCode.ButtonX)
-
-	RunService.RenderStepped:Connect(updateMeter)
+	RunService.RenderStepped:Connect(everyFrame)
 end
 
 return HudController
