@@ -28,6 +28,8 @@ local ClientState = require(script.Parent.Parent.ClientState)
 
 local LEG_THICKNESS = 0.14
 local TIP_CLEARANCE = LEG_THICKNESS / 2 + 0.03 -- leg tips rest on the pad, never in it
+local LEG_REST_SQUISH = 0.35 -- legs crouch this much between hops
+local LEG_PUSH_TIME = 0.08 -- seconds the legs take to straighten as they push off
 local TABLE_CHECK_INTERVAL = 0.25
 local RING_START_SCALE = 1.35 -- the ring starts this much wider than the pad
 local AUTO_TAP_LEAD = 0.05 -- holding taps this long before landing (a Good)
@@ -52,7 +54,8 @@ local body: Part
 local bodyMesh: SpecialMesh
 local stem: Part
 local ring: Part
-local legParts: { [number]: Part } = {}
+local legParts: { [number]: Part } = {} -- upper half of each leg (fruit to knee)
+local legLowers: { [number]: Part } = {} -- lower half (knee to pad)
 local flyingLegs: { BasePart } = {}
 local legsBackAt = 0
 
@@ -77,7 +80,7 @@ local restartPending = false
 
 -- Input and feel
 local held = false
-local impact = 0 -- 0..1 squash impulse, decays after each landing
+local impact = 0 -- 0..1 landing impulse, decays after each landing
 
 -- Legs
 local slotCount = 0
@@ -105,6 +108,11 @@ local function legLength(): number
 	return (tip - root).Magnitude
 end
 
+-- How far the fruit sinks when the legs are fully squished.
+local function legSquishDepth(): number
+	return 0.45 * (centerHeight() - 0.5 * R - TIP_CLEARANCE) -- keeps the fruit off the pad
+end
+
 local function fruitPosition(): Vector3
 	return surface.Position + Vector3.new(0, centerHeight(), 0)
 end
@@ -130,7 +138,7 @@ local function buildFruit()
 	fruitModel = Instance.new("Model")
 	fruitModel.Name = "MyBouncer"
 
-	-- A block with a sphere mesh, so it can squash and stretch.
+	-- A block with a sphere mesh. The fruit stays round; the fork legs do the squishing.
 	body = localPart({
 		Name = "Body",
 		Size = Vector3.one * R * 2,
@@ -165,15 +173,28 @@ local function rebuildLegs(sockets: number, materialLevel: number)
 	for _, leg in legParts do
 		leg:Destroy()
 	end
+	for _, leg in legLowers do
+		leg:Destroy()
+	end
 	table.clear(legParts)
+	table.clear(legLowers)
 	slotCount = sockets
 	shownMaterial = materialLevel
 	local material = RunLogic.legMaterial(materialLevel)
 	local length = legLength()
 	for i = 1, sockets do
+		-- Two halves with a knee between them, so a leg can buckle like a spring.
+		local half = length / 2 + LEG_THICKNESS / 2
 		legParts[i] = localPart({
 			Name = `Leg{i}`,
-			Size = Vector3.new(LEG_THICKNESS, LEG_THICKNESS, length),
+			Size = Vector3.new(LEG_THICKNESS, LEG_THICKNESS, half),
+			Color = material.color,
+			Material = Enum.Material.SmoothPlastic,
+			Parent = fruitModel,
+		})
+		legLowers[i] = localPart({
+			Name = `Leg{i}Lower`,
+			Size = Vector3.new(LEG_THICKNESS, LEG_THICKNESS, half),
 			Color = material.color,
 			Material = Enum.Material.SmoothPlastic,
 			Parent = fruitModel,
@@ -190,7 +211,7 @@ local function popAllLegs(now: number)
 		flying.Anchored = false
 		flying.CanCollide = false
 		flying.CanQuery = true -- so a tap can hit it
-		flying.Size = Vector3.new(0.3, 0.3, leg.Size.Z) -- a little easier to tap
+		flying.Size = Vector3.new(0.3, 0.3, legLength()) -- whole leg, a little easier to tap
 		flying.Parent = workspace
 		local _, _, dir = legEnds(i, slotCount)
 		flying.AssemblyLinearVelocity = dir * 10 + Vector3.new(0, 30, 0)
@@ -200,6 +221,7 @@ local function popAllLegs(now: number)
 		table.insert(flyingLegs, flying)
 		ClientState.LegPopped:Fire(flying)
 		leg.Transparency = 1
+		legLowers[i].Transparency = 1
 	end
 	legsBackAt = now + Config.LEG_CATCH_WINDOW
 	ClientState.Played:Fire("legPopped")
@@ -212,6 +234,9 @@ local function legsSnapBack()
 	end
 	table.clear(flyingLegs)
 	for _, leg in legParts do
+		leg.Transparency = 0
+	end
+	for _, leg in legLowers do
 		leg.Transparency = 0
 	end
 end
@@ -497,27 +522,47 @@ local legList: { BasePart } = {}
 local legCFrames: { CFrame } = {}
 
 -- Place each leg from where it enters the fruit to where it touches the pad.
--- When the fruit squashes down, the legs splay outwards instead of poking
--- through the pad (the clipping fix).
-local function drawLegs(pose: CFrame, planted: boolean)
+-- The legs are the spring: when the fruit sinks, each leg buckles outwards at
+-- its knee (both halves keep their length), and the tips stay on the pad
+-- instead of poking through it (the clipping fix).
+local function drawLegs(pose: CFrame, planted: boolean, flex: number)
 	table.clear(legList)
 	table.clear(legCFrames)
 	local length = legLength()
+	local half = length / 2
 	local tipFloor = floorY + TIP_CLEARANCE
-	for i, leg in legParts do
-		local rootLocal, tipLocal = legEnds(i, slotCount)
+	for i, upper in legParts do
+		local rootLocal, tipLocal, dirLocal = legEnds(i, slotCount)
 		local root = pose * rootLocal
 		local tipPos = pose * tipLocal
-		if planted or tipPos.Y < tipFloor then
-			local drop = root.Y - tipFloor
-			local outward = (tipPos - root) * Vector3.new(1, 0, 1)
-			if drop > 0 and drop < length and outward.Magnitude > 1e-3 then
-				local reach = math.sqrt(length * length - drop * drop)
-				tipPos = Vector3.new(root.X, tipFloor, root.Z) + outward.Unit * reach
-			end
+		if not planted then
+			-- In the air the legs spring back out, wobbling a little.
+			tipPos = root + (tipPos - root) * (1 - 0.35 * flex)
 		end
-		table.insert(legList, leg)
-		table.insert(legCFrames, CFrame.lookAt((root + tipPos) / 2, tipPos))
+		if planted or tipPos.Y < tipFloor then
+			tipPos = Vector3.new(tipPos.X, tipFloor, tipPos.Z)
+		end
+		local span = tipPos - root
+		local dist = span.Magnitude
+		if dist > length then
+			-- Too far to reach: keep the leg straight, pointing at the spot.
+			tipPos = root + span.Unit * length
+			span = tipPos - root
+			dist = length
+		end
+		local axis = if dist > 1e-3 then span / dist else Vector3.new(0, -1, 0)
+		local outward = pose:VectorToWorldSpace(dirLocal)
+		local bow = outward - axis * outward:Dot(axis)
+		if bow.Magnitude < 1e-3 then
+			bow = Vector3.new(0, 1, 0) - axis * axis.Y
+		end
+		local knee = root
+			+ span / 2
+			+ bow.Unit * math.sqrt(math.max(0, half * half - dist * dist / 4))
+		table.insert(legList, upper)
+		table.insert(legCFrames, CFrame.lookAt((root + knee) / 2, knee))
+		table.insert(legList, legLowers[i])
+		table.insert(legCFrames, CFrame.lookAt((knee + tipPos) / 2, tipPos))
 	end
 	if #legList > 0 then
 		workspace:BulkMoveTo(legList, legCFrames, Enum.BulkMoveMode.FireCFrameChanged)
@@ -571,7 +616,8 @@ local function draw(now: number, dt: number)
 	local flight = RunLogic.flightTime(hopState.height, hopState.mega)
 	local t = now - launchedAt
 	local height = 0
-	local squash = 0 -- >0 squashed (wide and short), <0 stretched (tall and thin)
+	local squish = 0 -- how far the fork legs are buckled: 0 straight, 1 fully squished
+	local flex = 0 -- in-air wobble of the legs after they push off
 	local spin = 0
 	local planted = true
 	local standSquish = 0
@@ -580,29 +626,32 @@ local function draw(now: number, dt: number)
 		local v0 = RunLogic.launchVelocity(hopState.height, hopState.mega)
 		local g = RunLogic.gravity(hopState.mega)
 		height = v0 * t - g * t * t / 2
-		local speed = math.abs(v0 - g * t) / math.max(v0, 1)
-		squash = -0.22 * speed * math.clamp(hopState.height / 4, 0, 1) -- stretch with speed on big hops
 		spin = if hopState.height > Config.IDLE_HOP_HEIGHT + 0.01 then t * 2 else 0
-		planted = height < 0.05
+		-- The legs unbuckle as they push the fruit off the pad, then wobble.
+		squish = LEG_REST_SQUISH * math.max(0, 1 - t / LEG_PUSH_TIME)
+		flex = math.abs(math.sin(t * 28)) * math.exp(-t * 6)
+		planted = height < squish * legSquishDepth() + 0.05
 	else
-		squash = 0.3 -- squashed on the pad between hops
+		squish = LEG_REST_SQUISH -- crouched on the pad, ready for the next hop
 		standSquish = 0.7
 	end
 
 	impact = math.max(0, impact - dt * 5)
-	squash = math.max(squash, 0.35 * impact)
+	-- Landing: the legs take the hit and spring back with a little bounce.
+	local since = 1 - impact
+	squish = math.max(squish, impact * (0.75 + 0.25 * math.cos(since * 18)))
 	standSquish = math.max(standSquish, impact)
 
 	local pose = surface
-		* CFrame.new(0, centerHeight() + height - squash * R * 0.5, 0)
+		* CFrame.new(0, centerHeight() + math.max(height, 0) - squish * legSquishDepth(), 0)
 		* CFrame.Angles(0, spin, 0)
 	body.CFrame = pose
 	body.Color = fruitColor
-	bodyMesh.Scale = Vector3.new(1 + squash * 0.6, 1 - squash, 1 + squash * 0.6)
+	bodyMesh.Scale = Vector3.one
 	stem.Color = accentColor
-	stem.CFrame = pose * CFrame.new(0, R * (1 - squash) + 0.15, 0)
+	stem.CFrame = pose * CFrame.new(0, R + 0.15, 0)
 	if legsBackAt == 0 then
-		drawLegs(pose, planted)
+		drawLegs(pose, planted, flex)
 	end
 	drawStand(standSquish)
 	drawRing(now, t, flight)
