@@ -6,17 +6,18 @@
 --   3. hold      hold to keep bouncing (5 more BOINGs)
 --   4. perfect   tap when the ring meets the fruit (1 Perfect)
 --   5. rush      Perfects fill Sugar Rush (1 Mega Bounce)
---   6. shop      once Juice covers the cheapest upgrade, point at the shop (buy 1)
+--   6. shop      once Juice covers the cheapest buy, point at the Shop button (buy 1)
 -- A flying leg mid-tutorial gets a quick "tap the fork" card. Skip is always
 -- on screen (tap twice). Every step after the first has a time-out, so nobody
 -- is ever stuck in the tutorial.
 --
 -- Hooks this reads (everything else is local):
 --   ClientState.Played       "boing" | "perfect" | "megaBounce" | "legPopped" | "legCaught"
---   ClientState.Changed      tutorialDone, juice and upgrade levels from the snapshot
---   CollectionService tags   Config.TABLE_TAG (stands), and optional pointer targets:
---                            "BoingButton", "SugarRushMeter", "ShopButton" (GuiObjects)
---                            and "FruitStand" (a BasePart for the shop in the world)
+--   ClientState.Changed      tutorialDone, juice and purchases from the snapshot
+--   ShopLogic.cheapestNext   the cheapest thing the Fruit Stand sells next
+--   CollectionService tags   Config.TABLE_TAG (stands), and pointer targets
+--                            "BoingButton", "SugarRushMeter" and "ShopButton" (GuiObjects).
+--                            The Shop button draws its own path to the Fruit Stand.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -28,7 +29,7 @@ local UserInputService = game:GetService("UserInputService")
 local Config = require(ReplicatedStorage.Shared.Config)
 local Format = require(ReplicatedStorage.Shared.Util.Format)
 local Net = require(ReplicatedStorage.Shared.Net)
-local RunLogic = require(ReplicatedStorage.Shared.Util.RunLogic)
+local ShopLogic = require(ReplicatedStorage.Shared.Util.ShopLogic)
 local Types = require(ReplicatedStorage.Shared.Types)
 local ClientState = require(script.Parent.Parent.ClientState)
 
@@ -388,42 +389,28 @@ local function firstTagged(tag: string, className: string): Instance?
 	return nil
 end
 
--- A visible on-screen target by tag, else by its path in today's HUD.
-local function findGui(tag: string, hudPath: { string }): GuiObject?
+-- A visible on-screen target by its CollectionService tag.
+local function findGui(tag: string): GuiObject?
 	local tagged = firstTagged(tag, "GuiObject")
 	if tagged and tagged:IsA("GuiObject") and tagged.Visible then
 		return tagged
 	end
-	local node: Instance? = player:FindFirstChild("PlayerGui")
-	node = node and node:FindFirstChild("Hud")
-	for _, name in hudPath do
-		node = node and node:FindFirstChild(name)
-	end
-	if node and node:IsA("GuiObject") and node.Visible then
-		return node
-	end
 	return nil
 end
 
--- ADAPTER: the cheapest next upgrade, from today's Config/RunLogic. Change here
--- when the shop changes how prices work.
-local function cheapestPrice(snapshot: Types.StateSnapshot): number?
-	local best: number? = nil
-	for _, id in Config.UPGRADE_ORDER do
-		local cost = RunLogic.upgradeCost(id, snapshot.upgrades[id] or 0)
-		if cost and (best == nil or cost < best) then
-			best = cost
+-- Everything bought so far: upgrade levels, fruits and Ripeness. Goes up on any purchase.
+local function purchaseCount(snapshot: Types.StateSnapshot): number
+	local total = 0
+	for _, level in snapshot.upgrades do
+		total += level
+	end
+	for _, owned in snapshot.ownedFruits do
+		if owned then
+			total += 1
 		end
 	end
-	return best
-end
-
-local function upgradeTotal(snapshot: Types.StateSnapshot?): number
-	local total = 0
-	if snapshot then
-		for _, level in snapshot.upgrades do
-			total += level
-		end
+	for _, level in snapshot.ripeness do
+		total += level
 	end
 	return total
 end
@@ -558,7 +545,7 @@ local function advance()
 	end
 end
 
-local function onPlayed(event: ClientState.PlayEvent)
+local function onPlayed(event: ClientState.PlayedKind)
 	if not active or finishing then
 		return
 	end
@@ -628,14 +615,14 @@ local function onFrame()
 		id = stepId()
 	end
 
-	local shopWorld: Instance? = nil
 	local showGoal = false
 	local c: Card? = nil
 	local guiTarget: GuiObject? = nil
 	local worldTarget: Vector3? = nil
 
 	if id == "shop" then
-		local price = if snapshot then cheapestPrice(snapshot) else nil
+		local nextBuy = if snapshot then ShopLogic.cheapestNext(snapshot) else nil
+		local price = nextBuy and nextBuy.cost
 		if not snapshot or not price then
 			finish(false) -- nothing left to buy
 			return
@@ -647,11 +634,7 @@ local function onFrame()
 				return
 			end
 			c = SHOP_CARD
-			guiTarget = findGui("ShopButton", { "Upgrades" })
-			shopWorld = firstTagged("FruitStand", "BasePart")
-			if shopWorld and shopWorld:IsA("BasePart") then
-				worldTarget = shopWorld.Position + Vector3.new(0, shopWorld.Size.Y / 2, 0)
-			end
+			guiTarget = findGui("ShopButton")
 		else
 			-- Saving up: a Juice bar toward the first upgrade, no card in the way.
 			showGoal = true
@@ -666,18 +649,18 @@ local function onFrame()
 	elseif id == "tap" then
 		c = tapCard("TAP to BOING!", GOLD)
 		if inputMode == "touch" then
-			guiTarget = findGui("BoingButton", { "Right", "Slam" })
+			guiTarget = findGui("BoingButton")
 		end
 	elseif id == "hold" then
 		c = holdCard()
 		if inputMode == "touch" then
-			guiTarget = findGui("BoingButton", { "Right", "Slam" })
+			guiTarget = findGui("BoingButton")
 		end
 	elseif id == "perfect" then
 		c = PERFECT_CARD
 	elseif id == "rush" then
 		c = RUSH_CARD
-		guiTarget = findGui("SugarRushMeter", {})
+		guiTarget = findGui("SugarRushMeter")
 	end
 
 	if now < legCardUntil and id ~= "stand" then
@@ -808,7 +791,7 @@ local function onSnapshot(snapshot: Types.StateSnapshot, previous: Types.StateSn
 		stepId() == "shop"
 		and not finishing
 		and previous
-		and upgradeTotal(snapshot) > upgradeTotal(previous)
+		and purchaseCount(snapshot) > purchaseCount(previous)
 	then
 		finish(false)
 	end
