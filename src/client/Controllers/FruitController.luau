@@ -96,6 +96,7 @@ type FlyingMotion = {
 	phase: number,
 	spin: Vector3,
 	decor: Fork?, -- head and tines riding on a part-built flying fork
+	shown: BasePart?, -- the visible mesh inside a mesh fork's tap box
 }
 local flyingMotion: { [BasePart]: FlyingMotion } = {}
 local LEG_FLOAT_OUT = 3.5 -- studs out from the fruit
@@ -304,8 +305,21 @@ local function meshLength(): number
 	return legLength() + MESH_INSIDE
 end
 
-local function buildMeshFork(template: BasePart, name: string, parent: Instance): Fork
+local function buildMeshFork(
+	template: BasePart,
+	name: string,
+	parent: Instance,
+	spoon: boolean,
+	color: Color3
+): Fork
 	local mesh = template:Clone()
+	if spoon and mesh:IsA("MeshPart") then
+		-- Both meshes share the black texture; spoons get their own colour so
+		-- the upgrade shows.
+		mesh.TextureID = ""
+		mesh.Color = color
+		mesh.Material = Enum.Material.SmoothPlastic
+	end
 	mesh.Name = name
 	mesh.Anchored = true
 	mesh.CanCollide = false
@@ -336,7 +350,13 @@ local function rebuildLegs(sockets: number, materialLevel: number)
 	local template = meshTemplate(isSpoon(materialLevel))
 	for i = 1, sockets do
 		forks[i] = if template
-			then buildMeshFork(template, `Leg{i}`, fruitModel)
+			then buildMeshFork(
+				template,
+				`Leg{i}`,
+				fruitModel,
+				isSpoon(materialLevel),
+				material.color
+			)
 			else buildFork(`Leg{i}`, material.color, isSpoon(materialLevel), fruitModel)
 	end
 end
@@ -376,12 +396,20 @@ local function popAllLegs(now: number)
 	for i, fork in forks do
 		local _, _, dir = legEnds(i, slotCount)
 		if fork.mesh then
-			-- A mesh fork flies as itself.
-			local flying = fork.mesh:Clone()
-			flying.Name = "FlyingLeg"
-			flying.CanQuery = true -- so a tap can hit it
-			flying.Transparency = 0
-			flying.Parent = workspace
+			-- A mesh fork flies inside a larger invisible box that taps hit,
+			-- because the fork itself is thin (hard to tap on a phone).
+			local flying = localPart({
+				Name = "FlyingLeg",
+				Size = Vector3.new(0.9, fork.mesh.Size.Y, 0.9),
+				CFrame = fork.mesh.CFrame,
+				Transparency = 1,
+				CanQuery = true,
+				Parent = workspace,
+			})
+			local shown = fork.mesh:Clone()
+			shown.Transparency = 0
+			shown.CanQuery = false
+			shown.Parent = flying
 			flyingMotion[flying] = {
 				origin = fork.mesh.Position,
 				dir = dir,
@@ -389,6 +417,7 @@ local function popAllLegs(now: number)
 				phase = i * 1.7,
 				spin = Vector3.new(math.random() - 0.5, 1, math.random() - 0.5).Unit,
 				decor = nil,
+				shown = shown,
 			}
 			Debris:AddItem(flying, Config.LEG_CATCH_WINDOW)
 			table.insert(flyingLegs, flying)
@@ -868,6 +897,9 @@ local function drawFlyingLegs(now: number)
 		local spin = CFrame.fromAxisAngle(motion.spin, t * 4 + motion.phase)
 		local frame = CFrame.new(position) * spin
 		leg.CFrame = frame
+		if motion.shown then
+			motion.shown.CFrame = frame
+		end
 		local decor = motion.decor
 		if not decor then
 			continue
