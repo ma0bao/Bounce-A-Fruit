@@ -5,6 +5,7 @@
 --   game.ReplicatedStorage.Remotes.DevCommand:FireServer("grant", 10000)
 --   game.ReplicatedStorage.Remotes.DevCommand:FireServer("maxUpgrades")
 --   game.ReplicatedStorage.Remotes.DevCommand:FireServer("resetUpgrades")
+--   game.ReplicatedStorage.Remotes.DevCommand:FireServer("sugar") -- next Perfect fires a Mega Bounce
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -32,6 +33,8 @@ local function onCommand(player: Player, command: unknown, amount: unknown)
 		FruitRun.setAllUpgrades(player, true)
 	elseif command == "resetUpgrades" then
 		FruitRun.setAllUpgrades(player, false)
+	elseif command == "sugar" then
+		FruitRun.fillSugar(player)
 	end
 end
 
