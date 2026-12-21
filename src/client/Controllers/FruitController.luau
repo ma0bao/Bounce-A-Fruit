@@ -360,17 +360,22 @@ local function updateTable(now: number)
 	local stand = pad.Parent and pad.Parent:FindFirstChild("BounceStand")
 	local top = stand and stand:FindFirstChild(Config.STAND_TOP_NAME)
 	if top and top:IsA("BasePart") then
-		-- Cylinders lie along X, so the pad's thickness is Size.X.
-		floorY = top.Position.Y + top.Size.X / 2
+		local cylinder = top:IsA("Part") and top.Shape == Enum.PartType.Cylinder
+		-- Cylinders lie along X, so a round pad's thickness is Size.X.
+		local thickness = if cylinder then top.Size.X else top.Size.Y
+		floorY = top.Position.Y + thickness / 2
 		surface = CFrame.new(top.Position.X, floorY, top.Position.Z)
-		standRadius = top.Size.Y / 2
-		-- These squish on landings (locally; nobody else sees it).
-		for _, child in (stand :: Instance):GetChildren() do
-			if
-				child:IsA("BasePart")
-				and (child.Name == Config.STAND_TOP_NAME or child.Name == "Rim")
-			then
-				table.insert(standParts, { part = child, rest = child.CFrame })
+		standRadius = if cylinder then top.Size.Y / 2 else math.min(top.Size.X, top.Size.Z) / 2
+		-- A round springy pad squishes on landings (locally; nobody else sees
+		-- it). A lunch table stays put: the fork legs do the squishing.
+		if cylinder then
+			for _, child in (stand :: Instance):GetChildren() do
+				if
+					child:IsA("BasePart")
+					and (child.Name == Config.STAND_TOP_NAME or child.Name == "Rim")
+				then
+					table.insert(standParts, { part = child, rest = child.CFrame })
+				end
 			end
 		end
 	else

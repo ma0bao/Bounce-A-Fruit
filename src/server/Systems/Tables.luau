@@ -1,11 +1,11 @@
 --!strict
 -- Bounce tables. Tables are shared: any player can use any table, and each
 -- player sees only their own fruit, which the client draws (FruitController).
--- The server builds a bounce stand on each table and tags its Pad.
+-- The server builds a school lunch table on each station and tags its Pad.
 --
 -- If Workspace already has Map/Plots (built in Studio from the map doc), every
 -- child Model with a BasePart named "Pad" becomes a station, and the stand is
--- built on the Pad's top face. Otherwise a placeholder Orchard is built after
+-- lunch table is built on the Pad's top face. Otherwise a placeholder Orchard is built after
 -- the map doc: 12 stations of 16 x 16 in a 4 x 3 grid, 16 studs apart, with
 -- open sky above. GUESS: placeholder only.
 
@@ -37,76 +37,93 @@ local function part(props: { [string]: any }): Part
 	return p
 end
 
--- A round squishy pad on a short pedestal (design doc "The bounce stand"):
--- about 5 studs across with its top 3 studs off the ground. The client
--- squishes the pad when its own fruit lands.
--- GUESS: placeholder until the Blender stand model lands; a "BounceStand"
--- model already on the station is kept as is.
+-- A school lunch table with benches on both sides. The fruit bounces on the
+-- middle of the tabletop, which is 3 studs off the ground.
+-- GUESS: placeholder until the Blender lunch table lands; a "BounceStand"
+-- model already on the station is kept as is (the fruit stands on its part
+-- named Config.STAND_TOP_NAME).
+local TABLE_LENGTH = 12
+local TABLE_WIDTH = 4.6 -- wide enough for the fork legs' spread
+local TOP_THICKNESS = 0.4
+local BENCH_HEIGHT = 1.7
+local BENCH_WIDTH = 1.4
+local BENCH_GAP = 0.5 -- between the tabletop edge and the bench
+local TOP_COLOR = Color3.fromRGB(235, 215, 170) -- wood-look laminate
+local EDGE_COLOR = Color3.fromRGB(200, 90, 70)
+local BENCH_COLOR = Color3.fromRGB(70, 140, 220)
+local FRAME_COLOR = Color3.fromRGB(150, 155, 165)
+
 local function buildStand(tableModel: Model, pad: BasePart)
 	if tableModel:FindFirstChild("BounceStand") then
 		return
 	end
 	local base = pad.CFrame * CFrame.new(0, pad.Size.Y / 2, 0)
-	local flat = CFrame.Angles(0, 0, math.rad(90)) -- cylinders lie along X
-	local radius = Config.STAND_RADIUS
 	local stand = Instance.new("Model")
-	stand.Name = "BounceStand"
+	stand.Name = "BounceStand" -- the lunch table; the client looks for this name
+	local topY = Config.STAND_HEIGHT
 
-	local footHeight = 0.3
 	part({
-		Name = "Foot",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(footHeight, radius * 1.6, radius * 1.6),
-		CFrame = base * CFrame.new(0, footHeight / 2, 0) * flat,
-		Color = Color3.fromRGB(80, 90, 130),
+		Name = Config.STAND_TOP_NAME,
+		Size = Vector3.new(TABLE_LENGTH, TOP_THICKNESS, TABLE_WIDTH),
+		CFrame = base * CFrame.new(0, topY - TOP_THICKNESS / 2, 0),
+		Color = TOP_COLOR,
+		Material = Enum.Material.SmoothPlastic,
+		Parent = stand,
+	})
+	part({
+		Name = "Edge",
+		Size = Vector3.new(TABLE_LENGTH + 0.2, TOP_THICKNESS * 0.6, TABLE_WIDTH + 0.2),
+		CFrame = base * CFrame.new(0, topY - TOP_THICKNESS * 0.7, 0),
+		Color = EDGE_COLOR,
 		Material = Enum.Material.SmoothPlastic,
 		Parent = stand,
 	})
 
-	local padThickness = 0.5
-	local pedestalTop = Config.STAND_HEIGHT - padThickness - 0.5
-	part({
-		Name = "Pedestal",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(pedestalTop - footHeight, radius * 0.6, radius * 0.6),
-		CFrame = base * CFrame.new(0, (footHeight + pedestalTop) / 2, 0) * flat,
-		Color = Color3.fromRGB(110, 120, 170),
-		Material = Enum.Material.SmoothPlastic,
-		Parent = stand,
-	})
-
-	-- The spring under the pad: rings with gaps.
-	for i = 1, 2 do
+	-- Folding-table frame: a leg pair near each end, joined by a foot bar
+	-- that also carries the benches.
+	local legHeight = topY - TOP_THICKNESS
+	local benchZ = TABLE_WIDTH / 2 + BENCH_GAP + BENCH_WIDTH / 2
+	for _, x in { -TABLE_LENGTH / 2 + 1.2, TABLE_LENGTH / 2 - 1.2 } do
+		for _, z in { -TABLE_WIDTH / 2 + 0.5, TABLE_WIDTH / 2 - 0.5 } do
+			part({
+				Name = "Leg",
+				Size = Vector3.new(0.25, legHeight, 0.25),
+				CFrame = base * CFrame.new(x, legHeight / 2, z),
+				Color = FRAME_COLOR,
+				Material = Enum.Material.Metal,
+				Parent = stand,
+			})
+		end
 		part({
-			Name = "Coil",
-			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(0.12, radius * 1.3, radius * 1.3),
-			CFrame = base * CFrame.new(0, pedestalTop + 0.5 * (i - 0.5) / 2, 0) * flat,
-			Color = Color3.fromRGB(255, 210, 60),
+			Name = "FootBar",
+			Size = Vector3.new(0.3, 0.25, benchZ * 2 + BENCH_WIDTH),
+			CFrame = base * CFrame.new(x, 0.125, 0),
+			Color = FRAME_COLOR,
 			Material = Enum.Material.Metal,
-			CanCollide = false,
+			Parent = stand,
+		})
+		for _, side in { -1, 1 } do
+			part({
+				Name = "BenchPost",
+				Size = Vector3.new(0.25, BENCH_HEIGHT - 0.3, 0.25),
+				CFrame = base * CFrame.new(x, (BENCH_HEIGHT - 0.3) / 2, side * benchZ),
+				Color = FRAME_COLOR,
+				Material = Enum.Material.Metal,
+				Parent = stand,
+			})
+		end
+	end
+
+	for _, side in { -1, 1 } do
+		part({
+			Name = "Bench",
+			Size = Vector3.new(TABLE_LENGTH - 0.5, 0.3, BENCH_WIDTH),
+			CFrame = base * CFrame.new(0, BENCH_HEIGHT - 0.15, side * benchZ),
+			Color = BENCH_COLOR,
+			Material = Enum.Material.SmoothPlastic,
 			Parent = stand,
 		})
 	end
-
-	local standTop = part({
-		Name = Config.STAND_TOP_NAME,
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(padThickness, radius * 2, radius * 2),
-		CFrame = base * CFrame.new(0, Config.STAND_HEIGHT - padThickness / 2, 0) * flat,
-		Color = Color3.fromRGB(255, 95, 140),
-		Material = Enum.Material.SmoothPlastic,
-		Parent = stand,
-	})
-	part({
-		Name = "Rim",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(padThickness * 0.6, radius * 2 + 0.3, radius * 2 + 0.3),
-		CFrame = standTop.CFrame * CFrame.new(-0.05, 0, 0),
-		Color = Color3.fromRGB(255, 255, 255),
-		Material = Enum.Material.SmoothPlastic,
-		Parent = stand,
-	})
 
 	stand.Parent = tableModel
 end

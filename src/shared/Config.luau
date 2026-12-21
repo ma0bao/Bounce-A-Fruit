@@ -120,7 +120,7 @@ return table.freeze({
 
 	-- Bounce stand: a round squishy pad on a short pedestal (design doc).
 	-- GUESS: placeholder parts until the Blender stand model lands.
-	STAND_HEIGHT = 2.6, -- pad top above the station's Pad (3 studs off the ground)
+	STAND_HEIGHT = 2.6, -- lunch tabletop above the station's Pad (3 studs off the ground)
 	STAND_RADIUS = 2.5, -- 5 studs across
 	STAND_TOP_NAME = "StandTop", -- the part the fruit stands on
 })
