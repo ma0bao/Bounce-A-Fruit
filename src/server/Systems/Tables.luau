@@ -37,10 +37,6 @@ local function part(props: { [string]: any }): Part
 	return p
 end
 
-local SPRING_COLOR = Color3.fromRGB(255, 210, 60)
-local TOP_COLOR = Color3.fromRGB(255, 95, 140)
-local RIM_COLOR = Color3.fromRGB(255, 255, 255)
-
 -- A round squishy pad on a short pedestal (design doc "The bounce stand"):
 -- about 5 studs across with its top 3 studs off the ground. The client
 -- squishes the pad when its own fruit lands.
