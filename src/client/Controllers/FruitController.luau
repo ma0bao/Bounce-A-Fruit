@@ -74,7 +74,17 @@ local RING_PIXELS_PER_STUD = 40
 local RING_THICKNESS = 0.3 -- studs
 -- One fork (or spoon) leg: a head and tines at the fruit, and a handle made of
 -- segments from the head to the table.
-type Fork = { head: Part, neck: Part, tines: { Part }, handle: { Part }, all: { Part } }
+type Fork = {
+	head: Part,
+	neck: Part,
+	tines: { Part },
+	handle: { Part },
+	all: { BasePart },
+	mesh: BasePart?, -- the imported one-piece fork or spoon, when it's loaded
+}
+-- The imported meshes stand along +Y with the tines (or bowl) at the top and
+-- the flat faces along Z. This much of the top goes inside the fruit.
+local MESH_INSIDE = 0.35
 local forks: { Fork } = {}
 local flyingLegs: { BasePart } = {}
 -- How each popped leg floats: it bursts out of the fruit, then bobs in the air
@@ -85,7 +95,7 @@ type FlyingMotion = {
 	born: number,
 	phase: number,
 	spin: Vector3,
-	decor: Fork,
+	decor: Fork?, -- head and tines riding on a part-built flying fork
 }
 local flyingMotion: { [BasePart]: FlyingMotion } = {}
 local LEG_FLOAT_OUT = 3.5 -- studs out from the fruit
@@ -282,6 +292,37 @@ local function buildFork(name: string, color: Color3, spoon: boolean, parent: In
 	return fork
 end
 
+-- ReplicatedStorage.Assets.ForkLeg / SpoonLeg, loaded by the server.
+local function meshTemplate(spoon: boolean): BasePart?
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local template = assets and assets:FindFirstChild(if spoon then "SpoonLeg" else "ForkLeg")
+	return if template and template:IsA("BasePart") then template else nil
+end
+
+-- Length of a mesh leg: from inside the fruit to the table.
+local function meshLength(): number
+	return legLength() + MESH_INSIDE
+end
+
+local function buildMeshFork(template: BasePart, name: string, parent: Instance): Fork
+	local mesh = template:Clone()
+	mesh.Name = name
+	mesh.Anchored = true
+	mesh.CanCollide = false
+	mesh.CanTouch = false
+	mesh.CanQuery = false
+	mesh.Size = template.Size / template.Size.Y * meshLength()
+	mesh.Parent = parent
+	return {
+		head = nil :: any,
+		neck = nil :: any,
+		tines = {},
+		handle = {},
+		all = { mesh },
+		mesh = mesh,
+	}
+end
+
 local function rebuildLegs(sockets: number, materialLevel: number)
 	for _, fork in forks do
 		for _, part in fork.all do
@@ -292,8 +333,11 @@ local function rebuildLegs(sockets: number, materialLevel: number)
 	slotCount = sockets
 	shownMaterial = materialLevel
 	local material = RunLogic.legMaterial(materialLevel)
+	local template = meshTemplate(isSpoon(materialLevel))
 	for i = 1, sockets do
-		forks[i] = buildFork(`Leg{i}`, material.color, isSpoon(materialLevel), fruitModel)
+		forks[i] = if template
+			then buildMeshFork(template, `Leg{i}`, fruitModel)
+			else buildFork(`Leg{i}`, material.color, isSpoon(materialLevel), fruitModel)
 	end
 end
 
@@ -330,6 +374,28 @@ end
 local function popAllLegs(now: number)
 	local material = RunLogic.legMaterial(shownMaterial)
 	for i, fork in forks do
+		local _, _, dir = legEnds(i, slotCount)
+		if fork.mesh then
+			-- A mesh fork flies as itself.
+			local flying = fork.mesh:Clone()
+			flying.Name = "FlyingLeg"
+			flying.CanQuery = true -- so a tap can hit it
+			flying.Transparency = 0
+			flying.Parent = workspace
+			flyingMotion[flying] = {
+				origin = fork.mesh.Position,
+				dir = dir,
+				born = now,
+				phase = i * 1.7,
+				spin = Vector3.new(math.random() - 0.5, 1, math.random() - 0.5).Unit,
+				decor = nil,
+			}
+			Debris:AddItem(flying, Config.LEG_CATCH_WINDOW)
+			table.insert(flyingLegs, flying)
+			ClientState.LegPopped:Fire(flying)
+			fork.mesh.Transparency = 1
+			continue
+		end
 		-- The flying fork is one straight handle part; head and tines ride on it.
 		local flying = localPart({
 			Name = "FlyingLeg",
@@ -347,7 +413,6 @@ local function popAllLegs(now: number)
 		for _, part in decor.all do
 			part.CanQuery = true
 		end
-		local _, _, dir = legEnds(i, slotCount)
 		flyingMotion[flying] = {
 			origin = fork.head.Position,
 			dir = dir,
@@ -715,6 +780,30 @@ local function drawLegs(pose: CFrame, planted: boolean, flex: number)
 		local root = pose * rootLocal
 		local restAxis = pose:VectorToWorldSpace((tipLocal - rootLocal).Unit)
 		local outward = pose:VectorToWorldSpace(dirLocal)
+		local mesh = fork.mesh
+		if mesh then
+			-- A one-piece mesh stays rigid: on the table its foot slides
+			-- outwards so the fruit can dip.
+			local reachLength = legLength()
+			local tipPos = root + restAxis * reachLength
+			if planted or tipPos.Y < tipFloor then
+				local drop = math.min(root.Y - tipFloor, reachLength)
+				local flat = restAxis * Vector3.new(1, 0, 1)
+				flat = if flat.Magnitude > 1e-3 then flat.Unit else outward
+				local reach = math.sqrt(math.max(0, reachLength * reachLength - drop * drop))
+				tipPos = Vector3.new(root.X, tipFloor, root.Z) + flat * reach
+			end
+			local up = (root - tipPos).Unit -- along the fork, towards the tines
+			local top = root + up * MESH_INSIDE
+			local face = outward - up * outward:Dot(up)
+			face = if face.Magnitude > 1e-3 then face.Unit else Vector3.new(0, 0, 1)
+			table.insert(legList, mesh)
+			table.insert(
+				legCFrames,
+				CFrame.fromMatrix((top + tipPos) / 2, up:Cross(face), up, face)
+			)
+			continue
+		end
 		-- The flat faces point away from the fruit's middle, so it bends that way.
 		local face = outward - restAxis * outward:Dot(restAxis)
 		if face.Magnitude < 1e-3 then
@@ -779,13 +868,17 @@ local function drawFlyingLegs(now: number)
 		local spin = CFrame.fromAxisAngle(motion.spin, t * 4 + motion.phase)
 		local frame = CFrame.new(position) * spin
 		leg.CFrame = frame
+		local decor = motion.decor
+		if not decor then
+			continue
+		end
 		-- Head and tines continue past the handle's +Z end, pointing away from it.
 		local handleEnd = frame * CFrame.new(0, 0, leg.Size.Z / 2)
 		local away = -handleEnd.LookVector
 		local parts: { BasePart } = {}
 		local cframes: { CFrame } = {}
 		placeHead(
-			motion.decor,
+			decor,
 			handleEnd.Position + away * HEAD_LENGTH,
 			handleEnd.LookVector,
 			handleEnd.UpVector,
@@ -975,6 +1068,20 @@ function FruitController.init()
 	if ClientState.snapshot then
 		onSnapshot(ClientState.snapshot, nil)
 	end
+	-- Swap in the imported fork and spoon meshes once the server has loaded them.
+	task.spawn(function()
+		local assets = ReplicatedStorage:WaitForChild("Assets", 60)
+		if not assets then
+			return
+		end
+		local function refresh()
+			if slotCount > 0 then
+				rebuildLegs(slotCount, shownMaterial)
+			end
+		end
+		assets.ChildAdded:Connect(refresh)
+		refresh()
+	end)
 end
 
 function FruitController.start()
