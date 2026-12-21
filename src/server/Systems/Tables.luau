@@ -43,7 +43,7 @@ end
 -- model already on the station is kept as is (the fruit stands on its part
 -- named Config.STAND_TOP_NAME).
 local TABLE_LENGTH = 12
-local TABLE_WIDTH = 4.6 -- wide enough for the fork legs' spread
+local TABLE_WIDTH = 7.6 -- as the Blender lunch table; fits the forks' 6 stud spread
 local TOP_THICKNESS = 0.4
 local BENCH_HEIGHT = 1.7
 local BENCH_WIDTH = 1.4

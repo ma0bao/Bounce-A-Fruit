@@ -115,8 +115,8 @@ return table.freeze({
 
 	-- Bouncer scale (design doc): 2-stud apple, legs reaching 4 studs across.
 	FRUIT_RADIUS = 1,
-	LEG_SPAN_RADIUS = 2,
-	LEG_DROP = 1, -- leg tips sit this far below where the legs enter the fruit
+	LEG_SPAN_RADIUS = 3, -- fork handles land this far out (needs a tabletop at least 6.2 wide)
+	LEG_DROP = 2.2, -- long forks, about 3 studs, like the clip. Leg tips sit this far below where the legs enter the fruit
 
 	-- Bounce stand: a round squishy pad on a short pedestal (design doc).
 	-- GUESS: placeholder parts until the Blender stand model lands.
