@@ -105,7 +105,14 @@ end
 
 -- Run every hop whose landing (plus squash and jitter slack) is in the past.
 -- Returns true if anything was paid or changed that the client should hear.
-local function advance(profile: Types.PlayerProfile, chain: Chain, now: number): boolean
+-- Finalizes every hop whose launch has passed. `slack` is how long past each
+-- launch we wait for a late tap (NETWORK_JITTER unless told otherwise).
+local function advance(
+	profile: Types.PlayerProfile,
+	chain: Chain,
+	now: number,
+	slack: number?
+): boolean
 	if not chain.running then
 		return false
 	end
@@ -117,7 +124,7 @@ local function advance(profile: Types.PlayerProfile, chain: Chain, now: number):
 	for _ = 1, MAX_CATCHUP_HOPS do
 		local state = chain.state
 		local hopTime = RunLogic.hopTime(state.height, state.mega)
-		if now <= chain.launchedAt + hopTime + Config.NETWORK_JITTER then
+		if now <= chain.launchedAt + hopTime + (slack or Config.NETWORK_JITTER) then
 			return changed
 		end
 		local landedMega = state.mega
@@ -197,6 +204,9 @@ local function onStartBounce(player: Player)
 		return
 	end
 	local fresh = newChain(now, true)
+	-- The seed is kept, so a client that restarts before it hears back from us
+	-- still rolls the same Super BOINGs. (It already knows the seed anyway.)
+	fresh.seed = chain.seed
 	-- Progress carries over a restart: combo, Sugar Rush and an active rush.
 	fresh.state.combo = chain.state.combo
 	fresh.state.sugar = chain.state.sugar
@@ -205,11 +215,11 @@ local function onStartBounce(player: Player)
 	sendState(player)
 end
 
-local function onTap(player: Player, perfect: unknown)
+local function onTap(player: Player, perfect: unknown, hop: unknown)
 	if not RateLimit.allow(player, "Tap", 12, 6) then
 		return
 	end
-	if typeof(perfect) ~= "boolean" then
+	if typeof(perfect) ~= "boolean" or typeof(hop) ~= "number" or hop ~= hop then
 		return
 	end
 	local profile = PlayerData.get(player)
@@ -218,11 +228,19 @@ local function onTap(player: Player, perfect: unknown)
 		return
 	end
 	local now = os.clock()
-	if advance(profile, chain, now) then
+	local changed = advance(profile, chain, now)
+	-- The tap names the hop it is for. If the client has already launched the
+	-- next hop but we are still holding the last one open for late taps, close
+	-- it now, as long as it has landed on our clock, so the tap lands on the
+	-- right hop.
+	if hop == chain.state.hop + 1 then
+		changed = advance(profile, chain, now, -Config.DWELL) or changed
+	end
+	if changed then
 		sendState(player)
 	end
-	if chain.tap ~= nil then
-		return -- one tap per hop
+	if hop ~= chain.state.hop or chain.tap ~= nil then
+		return -- for a hop that's gone or not started, or a second tap
 	end
 	-- Accept the client's Perfect only if our own clock agrees (with slack).
 	local landing = chain.launchedAt + RunLogic.flightTime(chain.state.height, chain.state.mega)

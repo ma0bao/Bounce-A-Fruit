@@ -50,7 +50,7 @@ return table.freeze({
 		table.freeze({
 			name = "Plastic Fork",
 			boingHeight = 8,
-			color = Color3.fromRGB(240, 240, 240),
+			color = Color3.fromRGB(35, 35, 40), -- black plastic, like the clip
 		}),
 		table.freeze({
 			name = "Plastic Spoon",
@@ -115,12 +115,12 @@ return table.freeze({
 
 	-- Bouncer scale (design doc): 2-stud apple, legs reaching 4 studs across.
 	FRUIT_RADIUS = 1,
-	LEG_SPAN_RADIUS = 2,
-	LEG_DROP = 1, -- leg tips sit this far below where the legs enter the fruit
+	LEG_SPAN_RADIUS = 3, -- fork handles land this far out (needs a tabletop at least 6.2 wide)
+	LEG_DROP = 2.2, -- long forks, about 3 studs, like the clip. Leg tips sit this far below where the legs enter the fruit
 
 	-- Bounce stand: a round squishy pad on a short pedestal (design doc).
 	-- GUESS: placeholder parts until the Blender stand model lands.
-	STAND_HEIGHT = 2.6, -- pad top above the station's Pad (3 studs off the ground)
+	STAND_HEIGHT = 2.6, -- lunch tabletop above the station's Pad (3 studs off the ground)
 	STAND_RADIUS = 2.5, -- 5 studs across
 	STAND_TOP_NAME = "StandTop", -- the part the fruit stands on
 })

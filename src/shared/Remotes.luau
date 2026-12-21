@@ -1,7 +1,7 @@
 --!strict
 -- The one list of remote names. The server creates these at startup (see Net).
 --   StartBounce()            client -> server  the fruit starts hopping on a stand
---   Tap(perfect: boolean)    client -> server  turn the next landing into a BOING
+--   Tap(perfect: boolean, hop: number)  client -> server  turn hop `hop`'s landing into a BOING
 --   CatchLeg()               client -> server  tapped a flying leg after a Mega Bounce
 --   BuyUpgrade(id: string)   client -> server  (at the Fruit Stand)
 --   BuyFruit(id: string)     client -> server  (at the Fruit Stand)
