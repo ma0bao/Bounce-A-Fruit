@@ -198,7 +198,7 @@ local function popAllLegs(now: number)
 			Vector3.new(math.random(-12, 12), math.random(-12, 12), math.random(-12, 12))
 		Debris:AddItem(flying, Config.LEG_CATCH_WINDOW)
 		table.insert(flyingLegs, flying)
-		ClientState.LegPopped:Fire(leg.CFrame)
+		ClientState.LegPopped:Fire(flying)
 		leg.Transparency = 1
 	end
 	legsBackAt = now + Config.LEG_CATCH_WINDOW
@@ -648,6 +648,13 @@ function FruitController.init()
 		remotes[name] = Net.event(name :: any)
 	end
 	buildFruit()
+	-- Let the effects module (effects thread) follow our fruit, if it's there.
+	local effects = script.Parent.Parent:FindFirstChild("Effects")
+	if effects and effects:IsA("ModuleScript") then
+		pcall(function()
+			(require(effects) :: any).setFruit(body)
+		end)
+	end
 	ClientState.Changed:Connect(onSnapshot)
 	if ClientState.snapshot then
 		onSnapshot(ClientState.snapshot, nil)

@@ -32,7 +32,7 @@ ClientState.Landed = Signal.new() :: Signal.Signal<Vector3, LandingKind> -- each
 ClientState.Juiced = Signal.new() :: Signal.Signal<Vector3, number> -- each payout (predicted): where, how much
 ClientState.MegaBounce = Signal.new() :: Signal.Signal<Vector3>
 ClientState.SugarRush = Signal.new() :: Signal.Signal<number> -- meter 0..1 whenever it changes
-ClientState.LegPopped = Signal.new() :: Signal.Signal<CFrame> -- each leg as it flies off
+ClientState.LegPopped = Signal.new() :: Signal.Signal<BasePart> -- each flying leg (tappable) as it flies off
 ClientState.LegCaught = Signal.new() :: Signal.Signal<Vector3, number> -- tapped a flying leg: where, bonus
 ClientState.Played = Signal.new() :: Signal.Signal<PlayedKind>
 
