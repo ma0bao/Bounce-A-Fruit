@@ -432,7 +432,6 @@ local function onSnapshot(snapshot: Types.StateSnapshot, _previous: Types.StateS
 			popLeg()
 		end
 		ClientState.Feedback:Fire("pop")
-		ClientState.Played:Fire("legPopped")
 	elseif sockets ~= slotCount or materialLevel ~= shownMaterial or run.legs ~= filled then
 		rebuildLegs(sockets, run.legs, materialLevel)
 	end

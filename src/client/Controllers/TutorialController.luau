@@ -70,6 +70,7 @@ local card: Frame
 local cardScale: UIScale
 local iconLabel: TextLabel
 local iconScale: UIScale
+local iconStroke: UIStroke
 local wordLabel: TextLabel
 local pips: Frame
 local skipButton: TextButton
@@ -138,18 +139,19 @@ local function buildGui()
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.Enabled = false
 
-	-- The prompt card: one big icon and a word or two, upper middle, under the Juice counter.
+	-- The prompt card: one big icon and a word or two, bottom middle above Skip,
+	-- so it never covers the fruit as it bounces up.
 	card = Instance.new("Frame")
 	card.Name = "Card"
-	card.AnchorPoint = Vector2.new(0.5, 0)
-	card.Position = UDim2.fromScale(0.5, 0.2)
-	card.Size = UDim2.fromScale(0.56, 0.15)
+	card.AnchorPoint = Vector2.new(0.5, 1)
+	card.Position = UDim2.new(0.5, 0, 1, -76)
+	card.Size = UDim2.fromScale(0.42, 0.13)
 	card.BackgroundColor3 = CREAM
 	card.Parent = gui
 	corner(card, 0.25)
 	stroke(card, 3)
 	local cardLimit = Instance.new("UISizeConstraint")
-	cardLimit.MaxSize = Vector2.new(480, 120)
+	cardLimit.MaxSize = Vector2.new(440, 100)
 	cardLimit.Parent = card
 	cardScale = Instance.new("UIScale")
 	cardScale.Parent = card
@@ -176,6 +178,17 @@ local function buildGui()
 	square.AspectRatio = 1.6 -- wide enough for a SPACE key cap
 	square.Parent = iconLabel
 	corner(iconLabel, 0.2)
+	iconStroke = Instance.new("UIStroke") -- the key cap's outline
+	iconStroke.Thickness = 3
+	iconStroke.Color = INK
+	iconStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	iconStroke.Parent = iconLabel
+	local iconPadding = Instance.new("UIPadding")
+	iconPadding.PaddingLeft = UDim.new(0.1, 0)
+	iconPadding.PaddingRight = UDim.new(0.1, 0)
+	iconPadding.PaddingTop = UDim.new(0.12, 0)
+	iconPadding.PaddingBottom = UDim.new(0.12, 0)
+	iconPadding.Parent = iconLabel
 	iconScale = Instance.new("UIScale")
 	iconScale.Parent = iconLabel
 
@@ -187,14 +200,25 @@ local function buildGui()
 	wordLimit.MaxTextSize = 48
 	wordLimit.Parent = wordLabel
 
-	-- Progress pips under the card: one per step.
+	-- Progress pips just above the card: one per step. A child of the card would be
+	-- caught by its row layout, so they sit inside a holder that copies the card's box.
+	local pipHolder = Instance.new("Frame")
+	pipHolder.Name = "PipHolder"
+	pipHolder.BackgroundTransparency = 1
+	pipHolder.AnchorPoint = card.AnchorPoint
+	pipHolder.Position = card.Position
+	pipHolder.Size = card.Size
+	pipHolder.Parent = gui
+	local holderLimit = Instance.new("UISizeConstraint")
+	holderLimit.MaxSize = cardLimit.MaxSize
+	holderLimit.Parent = pipHolder
 	pips = Instance.new("Frame")
 	pips.Name = "Pips"
 	pips.BackgroundTransparency = 1
-	pips.AnchorPoint = Vector2.new(0.5, 0)
-	pips.Position = UDim2.new(0.5, 0, 1, 8)
+	pips.AnchorPoint = Vector2.new(0.5, 1)
+	pips.Position = UDim2.new(0.5, 0, 0, -6)
 	pips.Size = UDim2.new(1, 0, 0.16, 0)
-	pips.Parent = card
+	pips.Parent = pipHolder
 	local pipRow = Instance.new("UIListLayout")
 	pipRow.FillDirection = Enum.FillDirection.Horizontal
 	pipRow.HorizontalAlignment = Enum.HorizontalAlignment.Center
@@ -243,8 +267,8 @@ local function buildGui()
 	-- Juice goal bar, shown while saving up for the first upgrade.
 	goalBar = Instance.new("Frame")
 	goalBar.Name = "Goal"
-	goalBar.AnchorPoint = Vector2.new(0.5, 0)
-	goalBar.Position = UDim2.fromScale(0.5, 0.2)
+	goalBar.AnchorPoint = Vector2.new(0.5, 1)
+	goalBar.Position = UDim2.new(0.5, 0, 1, -76)
 	goalBar.Size = UDim2.fromScale(0.34, 0.06)
 	goalBar.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
 	goalBar.BackgroundTransparency = 0.25
@@ -446,6 +470,7 @@ local function showCard(c: Card?)
 	iconLabel.TextColor3 = if c.keycap then INK else Color3.new(1, 1, 1)
 	iconLabel.BackgroundTransparency = if c.keycap then 0 else 1
 	iconLabel.BackgroundColor3 = Color3.new(1, 1, 1)
+	iconStroke.Enabled = c.keycap
 	wordLabel.Text = c.word
 	wordLabel.TextColor3 = c.color
 	cardScale.Scale = 0.6
