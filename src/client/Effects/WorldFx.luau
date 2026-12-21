@@ -103,17 +103,19 @@ local function makeEmitter(name: EmitterName): ParticleEmitter
 		})
 		e.Color = ColorSequence.new(Color3.fromRGB(255, 255, 255))
 	elseif name == "confetti" then
-		e.Texture = SPARKLE
-		e.Size = sizeSequence(0.7, 0.4)
-		e.Lifetime = NumberRange.new(1.2, 1.8)
+		-- No texture: plain square particles read as paper confetti.
+		e.Texture = ""
+		e.Size = sizeSequence(0.35, 0.3)
+		e.Squash = NumberSequence.new(-0.5)
+		e.Lifetime = NumberRange.new(1.4, 2.2)
 		e.Speed = NumberRange.new(14, 26)
 		e.SpreadAngle = Vector2.new(50, 50)
 		e.EmissionDirection = Enum.NormalId.Top
 		e.Acceleration = Vector3.new(0, -30, 0)
 		e.Drag = 1.5
 		e.RotSpeed = NumberRange.new(-300, 300)
-		e.Transparency = fadeOut(0.7)
-		e.LightEmission = 0.6
+		e.Transparency = fadeOut(0.75)
+		e.LightEmission = 0.2
 		e.Color = RAINBOW
 	end
 

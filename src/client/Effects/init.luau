@@ -188,6 +188,11 @@ function Effects.perfect(position: Vector3?, streak: number?)
 	if pos then
 		WorldFx.ring(pos - Vector3.new(0, 1.2, 0), GOLD, 2, 9, 0.4)
 		WorldFx.burst("stars", pos, 10 + math.min(s, 10))
+		WorldFx.burst("confetti", pos, 10 + math.min(s, 20))
+		local screen = ScreenLayer.worldToScreen(pos)
+		if screen then
+			ScreenLayer.confetti(8 + math.min(s * 2, 22), screen)
+		end
 	end
 	Shake.add(0.08)
 	if s >= 3 and s % 5 == 0 then
@@ -200,8 +205,7 @@ function Effects.perfect(position: Vector3?, streak: number?)
 				1.3
 			)
 		end
-		local screen = if pos then ScreenLayer.worldToScreen(pos) else nil
-		ScreenLayer.confetti(30, screen)
+		ScreenLayer.cannons(60)
 		Sfx.play("fanfare", 1 + math.min(s, 30) / 60, 0.6)
 	end
 end
@@ -220,7 +224,8 @@ function Effects.superBoing(position: Vector3?)
 		WorldFx.floatText(pos + Vector3.new(0, 3.5, 0), "SUPER BOING!", GOLD, 1.6)
 	end
 	local screen = if pos then ScreenLayer.worldToScreen(pos) else nil
-	ScreenLayer.confetti(45, screen)
+	ScreenLayer.confetti(50, screen)
+	ScreenLayer.cannons(40)
 end
 
 -- The Sugar Rush meter moved. Ticks a rising drumroll every 10% so filling it
@@ -250,7 +255,8 @@ function Effects.megaBounce(position: Vector3?, duration: number?)
 		WorldFx.burst("confetti", pos, 60)
 		WorldFx.floatText(pos + Vector3.new(0, 4, 0), "MEGA BOUNCE!", PINK, 1.8)
 	end
-	ScreenLayer.confetti(70, nil)
+	ScreenLayer.cannons(90)
+	ScreenLayer.confetti(60, nil)
 	ScreenLayer.coinRain(length, 8)
 	task.delay(0.7, function()
 		Sfx.play("cheer", 1)
@@ -310,6 +316,9 @@ juice = function(position: Vector3?, amount: number, big: boolean?, withCoins: b
 	if big then
 		coins = math.min(coins + 4, 18)
 	end
+	if big and pos then
+		WorldFx.burst("confetti", pos, 25)
+	end
 	local from = if pos then ScreenLayer.worldToScreen(pos) else nil
 	if not from then
 		local camera = workspace.CurrentCamera
@@ -349,16 +358,18 @@ function Effects.celebrate(text: string?, position: Vector3?)
 		WorldFx.floatText(pos + Vector3.new(0, 3.5, 0), text, GOLD, 1.5)
 	end
 	if pos then
-		WorldFx.burst("confetti", pos, 40)
+		WorldFx.burst("confetti", pos, 50)
 	end
-	ScreenLayer.confetti(60, nil)
+	ScreenLayer.cannons(70)
+	ScreenLayer.confetti(40, nil)
 end
 
 -- Rebirth: the biggest party in the game.
 function Effects.rebirth()
 	Sfx.play("fanfare", 0.9)
 	ScreenLayer.flash(Color3.fromRGB(255, 240, 180), 0.5)
-	ScreenLayer.confetti(120, nil)
+	ScreenLayer.cannons(110)
+	ScreenLayer.confetti(100, nil)
 	Shake.add(0.5)
 	local pos = fruitPosition()
 	if pos then

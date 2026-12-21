@@ -11,7 +11,7 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 -- Confetti + coins alive at once; extras are skipped. Lower on phones.
-local MAX_PIECES = if UserInputService.TouchEnabled then 70 else 140
+local MAX_PIECES = if UserInputService.TouchEnabled then 110 else 220
 local GRAVITY = 1.6 -- in screen heights per second squared
 local CONFETTI_COLORS = {
 	Color3.fromRGB(255, 92, 92),
@@ -191,7 +191,7 @@ local function step(dt: number)
 				p.vel += Vector2.new(0, gravity * dt)
 				if p.kind == "confetti" then
 					-- Paper flutter: drag plus a sideways sway.
-					p.vel *= math.max(0, 1 - 1.8 * dt)
+					p.vel *= math.max(0, 1 - 2.2 * dt)
 					p.vel += Vector2.new(math.sin(p.age * 7 + p.spin) * 60 * dt, 0)
 					local flip = math.abs(math.cos(p.age * 9 + p.spin))
 					p.gui.Size = UDim2.fromOffset(p.size.X, math.max(1, p.size.Y * flip))
@@ -236,6 +236,43 @@ end
 
 -- Confetti --------------------------------------------------------------------------
 
+-- Piece shapes: (width, height) in screen units and corner roundness.
+local SHAPES = {
+	{ w = 1.4, h = 0.8, round = 0.2 }, -- card
+	{ w = 1.0, h = 1.0, round = 0.15 }, -- square
+	{ w = 1.0, h = 1.0, round = 0.5 }, -- dot
+	{ w = 2.4, h = 0.45, round = 0.5 }, -- streamer
+}
+
+local function spawnConfetti(pos: Vector2, vel: Vector2, delay: number, sizeScale: number)
+	local frame = take("confetti")
+	frame.BackgroundColor3 = CONFETTI_COLORS[math.random(#CONFETTI_COLORS)]
+	frame.BackgroundTransparency = 0
+	local shape = SHAPES[math.random(#SHAPES)]
+	local corner = frame:FindFirstChildOfClass("UICorner")
+	if corner then
+		corner.CornerRadius = UDim.new(shape.round, 0)
+	end
+	local u = unit() * sizeScale * (0.85 + math.random() * 0.4)
+	local pieceSize = Vector2.new(u * shape.w, u * shape.h)
+	frame.Size = UDim2.fromOffset(pieceSize.X, pieceSize.Y)
+	add({
+		kind = "confetti",
+		gui = frame,
+		pos = pos,
+		vel = vel,
+		rot = math.random() * 360,
+		spin = (math.random() - 0.5) * 720,
+		age = 0,
+		life = 2 + math.random() * 1.2,
+		delay = delay,
+		size = pieceSize,
+		from = pos,
+		control = pos,
+		onArrive = nil,
+	})
+end
+
 -- Burst confetti. With origin (pixels), it pops out of that point; without it,
 -- it falls from across the top of the screen.
 function ScreenLayer.confetti(count: number, origin: Vector2?)
@@ -243,39 +280,32 @@ function ScreenLayer.confetti(count: number, origin: Vector2?)
 	local size = viewport()
 	local u = unit()
 	for _ = 1, n do
-		local frame = take("confetti")
-		local color = CONFETTI_COLORS[math.random(#CONFETTI_COLORS)]
-		frame.BackgroundColor3 = color
-		frame.BackgroundTransparency = 0
-		local pieceSize =
-			Vector2.new(u * (0.7 + math.random() * 0.5), u * (0.4 + math.random() * 0.3))
-		frame.Size = UDim2.fromOffset(pieceSize.X, pieceSize.Y)
-		local pos: Vector2
-		local vel: Vector2
 		if origin then
-			local angle = -math.pi / 2 + (math.random() - 0.5) * math.pi * 0.9
-			local speed = size.Y * (0.6 + math.random() * 0.7)
-			pos = origin
-			vel = Vector2.new(math.cos(angle), math.sin(angle)) * speed
+			local angle = -math.pi / 2 + (math.random() - 0.5) * math.pi * 1.1
+			local speed = size.Y * (0.7 + math.random() * 0.8)
+			spawnConfetti(origin, Vector2.new(math.cos(angle), math.sin(angle)) * speed, 0, 1.3)
 		else
-			pos = Vector2.new(math.random() * size.X, -u * (1 + math.random() * 6))
-			vel = Vector2.new((math.random() - 0.5) * u * 6, u * (2 + math.random() * 4))
+			local pos = Vector2.new(math.random() * size.X, -u * (1 + math.random() * 6))
+			local vel = Vector2.new((math.random() - 0.5) * u * 6, u * (2 + math.random() * 4))
+			spawnConfetti(pos, vel, math.random() * 0.5, 1.5)
 		end
-		add({
-			kind = "confetti",
-			gui = frame,
-			pos = pos,
-			vel = vel,
-			rot = math.random() * 360,
-			spin = (math.random() - 0.5) * 720,
-			age = 0,
-			life = 1.6 + math.random() * 0.8,
-			delay = if origin then 0 else math.random() * 0.25,
-			size = pieceSize,
-			from = pos,
-			control = pos,
-			onArrive = nil,
-		})
+	end
+end
+
+-- Confetti cannons: two big blasts from the bottom corners that arc up over
+-- the middle of the screen and flutter down. The biggest party effect.
+function ScreenLayer.cannons(count: number)
+	local n = math.min(count, room())
+	local size = viewport()
+	for i = 1, n do
+		local left = i % 2 == 1
+		local pos = Vector2.new(if left then -10 else size.X + 10, size.Y * 0.95)
+		-- Up and in, between 55 and 80 degrees above the horizon.
+		local angle = math.rad(55 + math.random() * 25)
+		local speed = size.Y * (1.5 + math.random() * 0.7)
+		local vel = Vector2.new(math.cos(angle) * (if left then 1 else -1), -math.sin(angle))
+			* speed
+		spawnConfetti(pos, vel, math.random() * 0.25, 1.5)
 	end
 end
 
