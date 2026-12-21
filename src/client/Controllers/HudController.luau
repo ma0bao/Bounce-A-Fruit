@@ -176,9 +176,11 @@ local function build()
 	rainbow.Parent = sugarFill
 	sugarLabel = label({
 		Name = "Label",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 1, 6),
-		Size = UDim2.new(0, 90, 0, 22),
+		-- Right-aligned under the meter so it never runs off the screen edge.
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 1, 6),
+		Size = UDim2.new(0, 110, 0, 22),
+		TextXAlignment = Enum.TextXAlignment.Right,
 		Text = "Sugar Rush",
 		TextColor3 = PINK,
 		Parent = meter,
@@ -338,6 +340,21 @@ local function setSugar(fill: number)
 	sugarLabel.Text = if fill >= 0.8 then "Almost!" else "Sugar Rush"
 end
 
+-- "Combo x1.3 · Best 42 studs". The combo comes from the live bounce, so it
+-- clears as soon as a hop goes untapped.
+local shownCombo = -1
+local function renderRunLine()
+	local combo = FruitController.getCombo()
+	shownCombo = combo
+	local parts = {}
+	if combo > 1 then
+		table.insert(parts, `Combo x{string.format("%.1f", RunLogic.comboMultiplier(combo))}`)
+	end
+	local best = if ClientState.snapshot then ClientState.snapshot.bestHeight else 0
+	table.insert(parts, `Best {math.floor(best)} studs`)
+	runLabel.Text = table.concat(parts, "  ·  ")
+end
+
 local function render(snapshot: Types.StateSnapshot, previous: Types.StateSnapshot?)
 	juiceLabel.Text = `{Format.short(math.floor(snapshot.juice))} Juice`
 	if previous and math.floor(snapshot.juice) > math.floor(previous.juice) then
@@ -345,15 +362,7 @@ local function render(snapshot: Types.StateSnapshot, previous: Types.StateSnapsh
 	end
 
 	local bounce = snapshot.bounce
-	local parts = {}
-	if bounce.combo > 1 then
-		table.insert(
-			parts,
-			`Combo x{string.format("%.1f", RunLogic.comboMultiplier(bounce.combo))}`
-		)
-	end
-	table.insert(parts, `Best {math.floor(snapshot.bestHeight)} studs`)
-	runLabel.Text = table.concat(parts, "  ·  ")
+	renderRunLine()
 
 	if math.abs(bounce.sugar - shownSugar) > 1e-3 then
 		setSugar(bounce.sugar)
@@ -370,6 +379,9 @@ local function everyFrame()
 	end
 	tapPrompt.Visible = show
 	lastTiming = timing
+	if FruitController.getCombo() ~= shownCombo then
+		renderRunLine()
+	end
 	rushBanner.Visible = os.clock() < ClientState.megaUntil
 end
 

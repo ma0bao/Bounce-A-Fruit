@@ -29,9 +29,9 @@ local ClientState = require(script.Parent.Parent.ClientState)
 local LEG_THICKNESS = 0.14
 local TIP_CLEARANCE = LEG_THICKNESS / 2 + 0.03 -- leg tips rest on the pad, never in it
 local LEG_REST_SQUISH = 0.35 -- legs crouch this much between hops
-local LEG_PUSH_TIME = 0.08 -- seconds the legs take to straighten as they push off
+local LEG_PUSH_TIME = 0.1 -- seconds the legs take to straighten as they push off
+local LEG_LAND_TIME = 0.04 -- seconds the legs take to buckle on landing
 local TABLE_CHECK_INTERVAL = 0.25
-local RING_START_SCALE = 1.35 -- the ring starts this much wider than the pad
 local AUTO_TAP_LEAD = 0.05 -- holding taps this long before landing (a Good)
 local HEIGHT_HISTORY = 32
 
@@ -53,10 +53,19 @@ local fruitModel: Model
 local body: Part
 local bodyMesh: SpecialMesh
 local stem: Part
-local ring: Part
+local ring: Part -- invisible; carries ringStroke on its top face
+local ringStroke: UIStroke
+local RING_PIXELS_PER_STUD = 40
+local RING_THICKNESS = 0.3 -- studs
 local legParts: { [number]: Part } = {} -- upper half of each leg (fruit to knee)
 local legLowers: { [number]: Part } = {} -- lower half (knee to pad)
 local flyingLegs: { BasePart } = {}
+-- How each popped leg floats: it bursts out of the fruit, then bobs in the air
+-- around it, spinning slowly, until it's caught or snaps back.
+type FlyingMotion = { origin: Vector3, dir: Vector3, born: number, phase: number, spin: Vector3 }
+local flyingMotion: { [BasePart]: FlyingMotion } = {}
+local LEG_FLOAT_OUT = 3.5 -- studs out from the fruit
+local LEG_FLOAT_UP = 2.5 -- studs above where it popped
 local legsBackAt = 0
 
 -- The station we're at
@@ -81,6 +90,7 @@ local restartPending = false
 -- Input and feel
 local held = false
 local impact = 0 -- 0..1 landing impulse, decays after each landing
+local pushPeak = LEG_REST_SQUISH -- how squished the legs were when this hop launched
 
 -- Legs
 local slotCount = 0
@@ -109,6 +119,11 @@ local function legLength(): number
 end
 
 -- How far the fruit sinks when the legs are fully squished.
+-- How hard the legs squish when the fruit lands from this hop height.
+local function landingSquish(height: number): number
+	return math.clamp(LEG_REST_SQUISH + height / 12, LEG_REST_SQUISH, 1)
+end
+
 local function legSquishDepth(): number
 	return 0.45 * (centerHeight() - 0.5 * R - TIP_CLEARANCE) -- keeps the fruit off the pad
 end
@@ -160,13 +175,32 @@ local function buildFruit()
 
 	ring = localPart({
 		Name = "TimingRing",
-		Shape = Enum.PartType.Cylinder,
-		Material = Enum.Material.Neon,
 		CastShadow = false,
-		Size = Vector3.new(0.06, 1, 1),
+		Size = Vector3.new(1, 0.05, 1),
 		Transparency = 1,
 		Parent = fruitModel,
 	})
+	-- A hollow ring: a round frame's outline drawn on the part's top face.
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Top
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = RING_PIXELS_PER_STUD
+	gui.LightInfluence = 0
+	gui.Parent = ring
+	local circle = Instance.new("Frame")
+	local inset = RING_THICKNESS * RING_PIXELS_PER_STUD
+	circle.AnchorPoint = Vector2.new(0.5, 0.5)
+	circle.Position = UDim2.fromScale(0.5, 0.5)
+	circle.Size = UDim2.new(1, -2 * inset, 1, -2 * inset)
+	circle.BackgroundTransparency = 1
+	circle.Parent = gui
+	local round = Instance.new("UICorner")
+	round.CornerRadius = UDim.new(0.5, 0)
+	round.Parent = circle
+	ringStroke = Instance.new("UIStroke")
+	ringStroke.Thickness = inset
+	ringStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	ringStroke.Parent = circle
 end
 
 local function rebuildLegs(sockets: number, materialLevel: number)
@@ -208,15 +242,21 @@ local function popAllLegs(now: number)
 	for i, leg in legParts do
 		local flying = leg:Clone()
 		flying.Name = "FlyingLeg"
-		flying.Anchored = false
+		-- Anchored and moved by drawFlyingLegs: loose physics parts fell
+		-- through the ground long before the catch window ended.
+		flying.Anchored = true
 		flying.CanCollide = false
 		flying.CanQuery = true -- so a tap can hit it
-		flying.Size = Vector3.new(0.3, 0.3, legLength()) -- whole leg, a little easier to tap
+		flying.Size = Vector3.new(0.35, 0.35, legLength()) -- whole leg, a little easier to tap
 		flying.Parent = workspace
 		local _, _, dir = legEnds(i, slotCount)
-		flying.AssemblyLinearVelocity = dir * 10 + Vector3.new(0, 30, 0)
-		flying.AssemblyAngularVelocity =
-			Vector3.new(math.random(-12, 12), math.random(-12, 12), math.random(-12, 12))
+		flyingMotion[flying] = {
+			origin = flying.Position,
+			dir = dir,
+			born = now,
+			phase = i * 1.7,
+			spin = Vector3.new(math.random() - 0.5, 1, math.random() - 0.5).Unit,
+		}
 		Debris:AddItem(flying, Config.LEG_CATCH_WINDOW)
 		table.insert(flyingLegs, flying)
 		ClientState.LegPopped:Fire(flying)
@@ -233,6 +273,7 @@ local function legsSnapBack()
 		leg:Destroy()
 	end
 	table.clear(flyingLegs)
+	table.clear(flyingMotion)
 	for _, leg in legParts do
 		leg.Transparency = 0
 	end
@@ -263,6 +304,7 @@ local function tryCatchLeg(screenPosition: Vector3): boolean
 	if index then
 		table.remove(flyingLegs, index)
 	end
+	flyingMotion[leg :: BasePart] = nil
 	remotes.CatchLeg:FireServer()
 	ClientState.LegCaught:Fire(
 		hit.Position,
@@ -335,6 +377,7 @@ local function startChain(now: number)
 	running = true
 	launchedAt = now
 	queuedTap = nil
+	hopState.hop = 0 -- the server counts from 0 again on every restart
 	hopState.height = Config.IDLE_HOP_HEIGHT
 	hopState.mega = false
 	lastKind = "idle"
@@ -414,6 +457,7 @@ local function advance(now: number)
 			return
 		end
 		local landedMega = hopState.mega
+		pushPeak = landingSquish(hopState.height)
 		local nextLaunch = launchedAt + hopTime
 		local tap = queuedTap
 		local sugarBefore = hopState.sugar
@@ -493,7 +537,7 @@ local function tap(now: number, allowPerfect: boolean): boolean
 	end
 	local perfect = allowPerfect and RunLogic.isPerfectTap(now - landingTime(), sweetSpot(), 0)
 	queuedTap = perfect
-	remotes.Tap:FireServer(perfect)
+	remotes.Tap:FireServer(perfect, hopState.hop)
 	return true
 end
 
@@ -507,6 +551,12 @@ function FruitController.release()
 end
 
 -- "far" | "good" | "perfect" | "queued" for the hop in flight, or nil when not bouncing.
+-- The combo as this client sees it right now (the server only sends state
+-- when something is paid, so its snapshot can lag after a combo breaks).
+function FruitController.getCombo(): number
+	return if running then hopState.combo else 0
+end
+
 function FruitController.getTiming(): string?
 	if not running then
 		return nil
@@ -574,6 +624,19 @@ local function drawLegs(pose: CFrame, planted: boolean, flex: number)
 	end
 end
 
+local function drawFlyingLegs(now: number)
+	for leg, motion in flyingMotion do
+		local t = now - motion.born
+		local out = 1 - math.exp(-5 * t) -- quick burst, then settle
+		local bob = math.sin(t * 3 + motion.phase) * 0.4 * out
+		local position = motion.origin
+			+ motion.dir * LEG_FLOAT_OUT * out
+			+ Vector3.new(0, LEG_FLOAT_UP * out + bob, 0)
+		local spin = CFrame.fromAxisAngle(motion.spin, t * 4 + motion.phase)
+		leg.CFrame = CFrame.new(position) * spin
+	end
+end
+
 local function drawStand(squish: number)
 	local offset = CFrame.new(0, -0.35 * squish, 0)
 	for _, entry in standParts do
@@ -584,7 +647,7 @@ end
 local function drawRing(now: number, t: number, flight: number)
 	local progress = math.clamp(t / flight, 0, 1)
 	local minDiameter = R * 2.2
-	local maxDiameter = standRadius * 2 * RING_START_SCALE
+	local maxDiameter = math.max(standRadius * 2 - 0.2, minDiameter) -- fits inside the tabletop
 	local diameter = maxDiameter + (minDiameter - maxDiameter) * progress
 	local color, transparency = RING_IDLE, 0.5
 	if queuedTap == true then
@@ -594,13 +657,34 @@ local function drawRing(now: number, t: number, flight: number)
 	elseif RunLogic.isPerfectTap(now - landingTime(), sweetSpot(), 0) then
 		color, transparency = RING_PERFECT, 0.1
 	end
-	ring.Color = color
-	ring.Transparency = transparency
-	ring.Size = Vector3.new(0.06, diameter, diameter)
-	ring.CFrame = surface * CFrame.new(0, 0.04, 0) * CFrame.Angles(0, 0, math.rad(90))
+	ringStroke.Color = color
+	ringStroke.Transparency = transparency
+	ring.Size = Vector3.new(diameter, 0.05, diameter)
+	ring.CFrame = surface * CFrame.new(0, 0.03, 0)
+end
+
+-- Pull the camera back at a table so the player's own character doesn't hide
+-- the fruit, and further during a Mega Bounce so the big hop stays on screen.
+local TABLE_ZOOM = 18
+local MEGA_ZOOM = 42
+local shownZoom: number? = nil
+local function frameCamera(now: number)
+	local player = Players.LocalPlayer
+	local want: number? = nil
+	if currentPad and running then
+		want = if now < ClientState.megaUntil or hopState.mega then MEGA_ZOOM else TABLE_ZOOM
+	end
+	if want == shownZoom then
+		return
+	end
+	shownZoom = want
+	player.CameraMinZoomDistance = want or 0.5 -- 0.5 is Roblox's default
+	player.CameraMaxZoomDistance = math.max(player.CameraMaxZoomDistance, want or 0)
 end
 
 local function draw(now: number, dt: number)
+	drawFlyingLegs(now)
+	frameCamera(now)
 	if now - lastTableCheck >= TABLE_CHECK_INTERVAL then
 		lastTableCheck = now
 		updateTable(now)
@@ -633,18 +717,17 @@ local function draw(now: number, dt: number)
 		height = v0 * t - g * t * t / 2
 		spin = if hopState.height > Config.IDLE_HOP_HEIGHT + 0.01 then t * 2 else 0
 		-- The legs unbuckle as they push the fruit off the pad, then wobble.
-		squish = LEG_REST_SQUISH * math.max(0, 1 - t / LEG_PUSH_TIME)
+		squish = pushPeak * math.max(0, 1 - t / LEG_PUSH_TIME)
 		flex = math.abs(math.sin(t * 28)) * math.exp(-t * 6)
 		planted = height < squish * legSquishDepth() + 0.05
 	else
-		squish = LEG_REST_SQUISH -- crouched on the pad, ready for the next hop
+		-- Landed: the legs buckle fast (harder from higher up) and stay
+		-- crouched until they push off into the next hop.
+		squish = landingSquish(hopState.height) * math.min(1, (t - flight) / LEG_LAND_TIME)
 		standSquish = 0.7
 	end
 
 	impact = math.max(0, impact - dt * 5)
-	-- Landing: the legs take the hit and spring back with a little bounce.
-	local since = 1 - impact
-	squish = math.max(squish, impact * (0.75 + 0.25 * math.cos(since * 18)))
 	standSquish = math.max(standSquish, impact)
 
 	local pose = surface

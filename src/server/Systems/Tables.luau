@@ -149,7 +149,8 @@ local function buildPlaceholderMap(): Folder
 	local spawn = Instance.new("SpawnLocation")
 	spawn.Anchored = true
 	spawn.Size = Vector3.new(12, 1, 12)
-	spawn.CFrame = CFrame.new(0, 0.5, 0)
+	-- Face the tables (+Z), so players see them as soon as they spawn.
+	spawn.CFrame = CFrame.lookAt(Vector3.new(0, 0.5, 0), Vector3.new(0, 0.5, 1))
 	spawn.Neutral = true
 	spawn.Duration = 0
 	spawn.Parent = map

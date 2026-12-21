@@ -208,10 +208,11 @@ local function limit(parent: Instance, maxSize: Vector2)
 	c.Parent = parent
 end
 
-local function aspect(parent: Instance, ratio: number)
+local function aspect(parent: Instance, ratio: number): UIAspectRatioConstraint
 	local c = Instance.new("UIAspectRatioConstraint")
 	c.AspectRatio = ratio
 	c.Parent = parent
+	return c
 end
 
 local function frame(props: { [string]: any }): Frame
@@ -926,7 +927,10 @@ local function buildUpgradeCard(parent: Instance, id: string, order: number)
 		BackgroundColor3 = PAPER,
 		Parent = parent,
 	})
-	aspect(card, 5.5)
+	-- Height follows width: with FitWithinMaxSize a 0-height card shrank to 0 x 0.
+	local cardAspect = aspect(card, 5.5)
+	cardAspect.AspectType = Enum.AspectType.ScaleWithParentSize
+	cardAspect.DominantAxis = Enum.DominantAxis.Width
 	corner(card, 0.2, 0)
 	stroke(card, 3)
 
