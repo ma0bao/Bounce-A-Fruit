@@ -31,7 +31,7 @@ type Session = {
 type ClaimResult = "ok" | "locked" | "future" | "error"
 
 local STORE_NAME = "PlayerData_v1"
-local CURRENT_VERSION = 1
+local CURRENT_VERSION = 2
 local LOCK_STALE_SECONDS = Config.AUTOSAVE_INTERVAL * 3
 local LOCKED_ATTEMPTS = 5
 local LOCKED_RETRY_DELAY = 4
@@ -59,13 +59,22 @@ local function makeDefault(): PlayerProfile
 		version = CURRENT_VERSION,
 		juice = 0,
 		upgrades = {},
+		legs = Config.SOCKET_COUNTS[1],
 		totalJuiced = 0,
-		bestPayout = 0,
+		bestHeight = 0,
 	}
 end
 
 -- [fromVersion] = function(data) -> data. Add one per schema change.
-local MIGRATIONS: { [number]: (any) -> any } = {}
+local MIGRATIONS: { [number]: (any) -> any } = {
+	-- v1 -> v2: the fork-throwing prototype became the slam loop. Its upgrades
+	-- (ForkMaterial, Quiver, Springiness) no longer exist; Juice carries over.
+	[1] = function(data)
+		data.upgrades = {}
+		data.bestPayout = nil
+		return data
+	end,
+}
 
 local function isCount(value: unknown): boolean
 	return typeof(value) == "number"
@@ -105,8 +114,12 @@ local function sanitize(data: any): PlayerProfile
 	if isCount(data.totalJuiced) then
 		profile.totalJuiced = data.totalJuiced
 	end
-	if isCount(data.bestPayout) then
-		profile.bestPayout = data.bestPayout
+	if
+		typeof(data.bestHeight) == "number"
+		and data.bestHeight == data.bestHeight
+		and data.bestHeight >= 0
+	then
+		profile.bestHeight = math.min(data.bestHeight, Config.MAX_BOUNCE_HEIGHT)
 	end
 	if typeof(data.upgrades) == "table" then
 		for id, def in Config.UPGRADES :: any do
@@ -116,6 +129,12 @@ local function sanitize(data: any): PlayerProfile
 			end
 		end
 	end
+	local sockets = Config.SOCKET_COUNTS[math.clamp(
+		(profile.upgrades.Sockets or 0) + 1,
+		1,
+		#Config.SOCKET_COUNTS
+	)]
+	profile.legs = if isCount(data.legs) then math.min(data.legs, sockets) else sockets
 	return profile
 end
 

@@ -1,12 +1,13 @@
 --!strict
 -- Bounce tables. Tables are shared: any player can use any table, and each
 -- player sees only their own fruit, which the client draws (FruitController).
--- The server only builds the fork bed on each table and tags its Pad.
+-- The server only tags each table's Pad.
 --
 -- If Workspace already has Map/Plots (built in Studio from the map doc), every
--- child Model with a BasePart named "Pad" becomes a table. Otherwise a
--- placeholder Orchard is built: 12 tables of 16 x 16 studs in a 4 x 3 grid with
--- 8-stud paths, after the map doc's Zone 1 template. GUESS: placeholder only.
+-- child Model with a BasePart named "Pad" becomes a table; the Pad's top face
+-- is the table top. Otherwise a placeholder Orchard is built after the map
+-- doc: 12 waist-high (3 stud) tables of 16 x 16, 16 studs apart, in a 4 x 3
+-- grid with open sky above. GUESS: placeholder only.
 
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -14,12 +15,11 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage.Shared.Config)
 
 local TABLE_SIZE = 16
-local PATH_WIDTH = 8
+local GAP = 16
+local TABLE_HEIGHT = 3
 local COLUMNS = 4
 local ROWS = 3
-local ORCHARD_OFFSET = Vector3.new(0, 0, 60) -- grid centre, away from the spawn
-
-local METAL = Color3.fromRGB(200, 205, 212)
+local ORCHARD_OFFSET = Vector3.new(0, 0, 70) -- grid centre, away from the spawn
 
 local Tables = {}
 
@@ -37,53 +37,7 @@ local function part(props: { [string]: any }): Part
 	return p
 end
 
--- One upward-pointing fork: handle, neck and four tines.
-local function buildBedFork(parent: Instance, base: CFrame)
-	local handleHeight = Config.FORK_BED_HEIGHT - 1
-	part({
-		Name = "Handle",
-		Size = Vector3.new(0.3, handleHeight, 0.3),
-		CFrame = base * CFrame.new(0, handleHeight / 2, 0),
-		Color = METAL,
-		Material = Enum.Material.Metal,
-		Parent = parent,
-	})
-	part({
-		Name = "Neck",
-		Size = Vector3.new(1, 0.2, 0.3),
-		CFrame = base * CFrame.new(0, handleHeight, 0),
-		Color = METAL,
-		Material = Enum.Material.Metal,
-		Parent = parent,
-	})
-	for i = 0, 3 do
-		part({
-			Name = "Tine",
-			Size = Vector3.new(0.12, 1, 0.12),
-			CFrame = base * CFrame.new(-0.42 + i * 0.28, handleHeight + 0.5, 0),
-			Color = METAL,
-			Material = Enum.Material.Metal,
-			Parent = parent,
-		})
-	end
-end
-
-local function setupTable(tableModel: Model, pad: BasePart)
-	local surface = pad.CFrame * CFrame.new(0, pad.Size.Y / 2, 0)
-	local bed = Instance.new("Model")
-	bed.Name = "ForkBed"
-	for _, offset in
-		{
-			Vector2.new(0, 0),
-			Vector2.new(1.4, 0),
-			Vector2.new(-1.4, 0),
-			Vector2.new(0, 1.2),
-			Vector2.new(0, -1.2),
-		}
-	do
-		buildBedFork(bed, surface * CFrame.new(offset.X, 0, offset.Y))
-	end
-	bed.Parent = tableModel
+local function setupTable(pad: BasePart)
 	CollectionService:AddTag(pad, Config.TABLE_TAG)
 end
 
@@ -112,7 +66,7 @@ local function buildPlaceholderMap(): Folder
 	plotsFolder.Name = "Plots"
 	plotsFolder.Parent = map
 
-	local pitch = TABLE_SIZE + PATH_WIDTH
+	local pitch = TABLE_SIZE + GAP
 	local index = 0
 	for row = 1, ROWS do
 		for column = 1, COLUMNS do
@@ -123,8 +77,8 @@ local function buildPlaceholderMap(): Folder
 			tableModel.Name = string.format("Table%02d", index)
 			part({
 				Name = "Pad",
-				Size = Vector3.new(TABLE_SIZE, 1, TABLE_SIZE),
-				CFrame = CFrame.new(ORCHARD_OFFSET + Vector3.new(x, 0.5, z)),
+				Size = Vector3.new(TABLE_SIZE, TABLE_HEIGHT, TABLE_SIZE),
+				CFrame = CFrame.new(ORCHARD_OFFSET + Vector3.new(x, TABLE_HEIGHT / 2, z)),
 				Color = Color3.fromRGB(245, 235, 215),
 				Material = Enum.Material.SmoothPlastic,
 				Parent = tableModel,
@@ -148,7 +102,7 @@ function Tables.init()
 	for _, child in plotsFolder:GetChildren() do
 		local pad = child:FindFirstChild("Pad")
 		if child:IsA("Model") and pad and pad:IsA("BasePart") then
-			setupTable(child, pad)
+			setupTable(pad)
 		end
 	end
 end

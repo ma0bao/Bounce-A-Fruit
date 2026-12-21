@@ -1,12 +1,13 @@
 # Bounce a Fruit (prototype)
 
-First playable for a Roblox simulator built on the apple-and-fork game: bounce a
-fruit on a bed of forks, stab it with forks for a bigger payout, and Juice It
-before it drops. Built with [Rojo](https://rojo.space). Art is placeholder parts.
+First playable for a Roblox simulator built on the Bouncy Apple trend: an apple
+standing on fork legs, slammed into a bounce. Hold to charge a slam, time
+re-slams as it lands to build combos, and catch it to bank the Juice before too
+many legs pop out. Built with [Rojo](https://rojo.space). Art is placeholder parts.
 
-The loop follows the "Core loop", "Combos and crits" and "Controls" sections of
-the game design doc v0.1. All numbers live in `src/shared/Config.luau` and are
-guesses to tune in playtests.
+The loop follows the design doc v0.1 ("Core loop", "Combos and crits",
+"Controls on mobile and PC"). All numbers live in `src/shared/Config.luau` and
+are guesses to tune in playtests.
 
 ## Play it
 
@@ -24,26 +25,31 @@ game still runs, warns in the output, and does not save.
 
 ## How a run works
 
-Walk up to any bounce table (the white pads with a bed of forks). Tables are
-shared: everyone can use any table, and each player sees only their own fruit.
+Walk up to any bounce table. Tables are shared: everyone can use any table,
+and each player sees only their own fruit.
 
 | Action | PC | Phone / tablet | Gamepad |
 | --- | --- | --- | --- |
-| Launch / bounce (as the fruit lands) | Click anywhere or Space | BOUNCE button or tap anywhere | A |
-| Throw a fork (fruit in the air) | Click the fruit or F | Tap the fruit | X |
-| Juice It (cash in) | E or the button | Juice It button | Y |
+| Slam (hold, then release) | Hold Space or left mouse | Hold the SLAM button | Hold A |
+| Re-slam (as it lands) | Tap Space or click | Tap SLAM | A |
+| Catch (bank the pot) | E or the button | Catch button | Y |
+| Repair legs (between runs) | R or the button | Repair button | X |
 
-- The disc under the fruit turns **yellow** in the bounce window and **green**
-  in the Sweet Spot. A Sweet Spot bounce is a **perfect** bounce worth 2x.
-- Perfect bounces in a row build a **combo**, +0.1x each, up to x3.
-- Every bounce has a 5% chance to **crit** for 5x.
-- A **streak** of 10, 25 and 50 bounces gives a free fork.
-- Each fork stuck adds weight: the fruit hops lower and the timing gets tighter.
-- Miss a landing and the fruit **drops**: half the forks fall out and the combo resets.
-- **Juice It** pays bounce points x forks x fork value x fruit value. A golden
-  apple (5% of runs) pays 5x.
-- Upgrades: **Quiver** (max forks), **Springiness** (higher hops, more time),
-  **Crit Chance**, **Steel Forks** (3x value per fork).
+- **Slam.** The meter fills in 1 second. More charge, higher bounce. The red
+  zone bounces 25% higher but risks popping a leg on the first landing.
+- **Re-slam.** Tap as the fruit lands. In the Sweet Spot it's a **perfect**
+  re-slam: +0.1x combo each, up to x3. A mistimed one resets the combo. No
+  re-slam at all and the fruit lands hard and stops.
+- **Crits.** Every bounce has a 5% chance to crit: 5x Juice, 1.5x height, and
+  its landing never pops a leg. Combos of 10, 25 and 50 give a Golden Bounce
+  (3x height).
+- **Legs.** Each landing can pop a leg (perfect re-slams are safe). Fewer legs
+  means a smaller Sweet Spot. Under 3 legs the fruit flops: the run ends and
+  you bank half the pot. Repair costs 3 Juice a leg, or is free if you're broke.
+- **Pot.** Each bounce adds height x fruit value x combo x boosts. Catch banks
+  all of it. A golden apple (5% of runs) pays 5x.
+- **Upgrades:** Grip (fewer pops), Sweet Spot, Crit Chance, Leg Sockets
+  (4, 6, 8 legs) and Legs (Plastic Fork, then Plastic Spoon for higher bounces).
 
 ## Studio QA commands
 
@@ -64,30 +70,34 @@ game.ReplicatedStorage.Remotes.DevCommand:FireServer("resetUpgrades")
 - `src/server` → ServerScriptService/Server
   - `Systems/PlayerData`: the only DataStore code. Session lock, retries with
     backoff, staggered autosave, save on leave and on shutdown, schema version.
-  - `Systems/FruitRun`: the run loop, payouts, upgrade purchases, state sync.
-  - `Systems/Tables`: builds the fork bed on every table and tags it. Uses
-    `Workspace/Map/Plots` if the map exists (each child Model with a Part named
-    `Pad` is a table), otherwise builds a placeholder Orchard of 12 tables.
+  - `Systems/FruitRun`: the run loop (charge, slam, re-slam, leg pops, pot,
+    catch, flop, repair), upgrade purchases, state sync.
+  - `Systems/Tables`: tags every table. Uses `Workspace/Map/Plots` if the map
+    exists (each child Model with a Part named `Pad` is a table, its top face
+    the table top), otherwise builds a placeholder Orchard of 12 waist-high
+    tables.
   - `Systems/DevCheats`: Studio-only QA commands.
   - `Util/RateLimit`: per-player token buckets on every remote.
 - `src/client` → StarterPlayerScripts/Client
-  - `Controllers/FruitController`: the player's own fruit (client-only), its
-    forks, timing and input.
-  - `Controllers/HudController`: Juice, run stats, buttons, feedback pop-ups.
+  - `Controllers/FruitController`: the player's own bouncer (client-only):
+    apple, fork legs, slam and bounce animation, input.
+  - `Controllers/HudController`: Juice, pot, charge meter, buttons, upgrades,
+    feedback pop-ups.
 
 ## Security posture
 
-- The server owns Juice, forks, upgrades and every price and payout. Clients
-  only send "bounce", "stab", "juice it" and "buy upgrade <id>". A run can
-  only start when the player stands at a table.
-- The server keeps its own clock for each run. It accepts a bounce only near
-  the moment its copy of the fruit lands (with 0.15 s slack for network
-  jitter), accepts forks only while its copy is airborne and the quiver has
-  room, and drops the fruit itself if no bounce arrives in time.
-- Known soft spots: a client can claim "perfect" for any bounce inside the
-  slack window (at most 2x per bounce), and a script can time bounces
-  perfectly. Both are bounded by flight time and rate limits, and an
-  auto-bounce gamepass is planned anyway.
+- The server owns Juice, legs, upgrades and every price and payout. Clients
+  only send "charge started", "slam", "re-slam", "catch", "repair" and
+  "buy upgrade <id>".
+- The server times the charge itself (from "charge started" to "slam"), so a
+  client can't claim a full charge. A run only starts at a table.
+- The server keeps its own clock for each bounce. It accepts a re-slam only
+  near the moment its copy of the fruit lands (with 0.15 s slack for network
+  jitter), settles the fruit itself if no re-slam arrives, and rolls crits and
+  leg pops itself.
+- Known soft spots: a client can claim "perfect" for any re-slam inside the
+  slack window, and a script can time re-slams perfectly. Both are bounded by
+  flight time and rate limits.
 
 ## Checks
 

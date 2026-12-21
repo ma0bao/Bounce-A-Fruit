@@ -1,15 +1,17 @@
 --!strict
--- The core loop, server side: one run per player.
---   tap  -> launch the fruit off the fork bed, or bounce it as it lands
---   tap the fruit in the air -> throw a fork; it sticks (up to the Quiver size)
---   miss a landing -> the fruit drops and loses half its forks
---   Juice It -> pay bounces x forks x fork value x fruit value, start a new run
+-- The core loop, server side: one run per player (design doc "Core loop").
+--   hold Slam  -> ChargeStart; release -> Slam: launch at a height set by the charge
+--   tap as it lands -> Reslam: keep it bouncing; perfect re-slams build a combo
+--   every landing can pop a leg; under MIN_LEGS the fruit flops (bank half the pot)
+--   every bounce adds to the pot; Catch banks all of it
+--   Repair refits popped legs between runs
 -- Also owns Juice spending (upgrades) and the state snapshot sent to clients.
 --
--- Trust model: the client simulates the fruit and reports taps. The server
--- keeps its own clock for every run and only accepts a bounce near the moment
--- its own copy of the fruit lands (with NETWORK_JITTER slack), only accepts a
--- fork while its copy is airborne, and computes every payout and price itself.
+-- Trust model: the client animates the fruit and reports input. The server
+-- times the charge itself (ChargeStart to Slam), keeps its own clock for each
+-- bounce, accepts a re-slam only near the moment its copy of the fruit lands
+-- (with NETWORK_JITTER slack), rolls crits and leg pops itself, and computes
+-- every payout and price.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -24,23 +26,29 @@ local RateLimit = require(script.Parent.Parent.Util.RateLimit)
 
 type Run = {
 	phase: Types.RunPhase,
-	launchedAt: number, -- os.clock() of the last accepted launch or bounce
-	flight: number, -- flight time fixed at that launch
-	bouncePoints: number,
-	forks: number,
-	golden: boolean,
+	chargeStartedAt: number?, -- set while Slam is held (idle only)
+	baseHeight: number, -- slam height; every re-slam bounces this high before boosts
+	height: number, -- this bounce, after boosts
+	launchedAt: number,
+	flight: number,
+	crit: boolean, -- this bounce is a crit (its landing can't pop a leg)
+	goldenBounce: boolean,
+	overloadPending: boolean, -- the next landing follows a red-zone slam
+	pot: number,
 	combo: number,
-	streak: number, -- bounces since the last launch from rest
-	crits: number,
-	drops: number,
-	lastStabAt: number,
+	bounces: number, -- counts up for the whole session, never resets
+	golden: boolean,
+	pops: number,
+	lastBank: number,
+	banks: number,
 }
 
-local DROP_CHECK_INTERVAL = 0.1
+local SETTLE_CHECK_INTERVAL = 0.1
+local MAX_CHARGE_HOLD = 10 -- seconds; a charge held longer is dropped
 
 local rng = Random.new()
 local runs: { [Player]: Run } = {}
-local juiceValues: { [Player]: IntValue } = {}
+local leaderValues: { [Player]: { juice: IntValue, best: IntValue } } = {}
 
 local stateRemote: RemoteEvent
 
@@ -48,20 +56,30 @@ local FruitRun = {}
 
 -- Helpers ---------------------------------------------------------------------
 
-local function newRun(): Run
+local function newRun(previous: Run?): Run
 	return {
-		phase = "resting",
+		phase = "idle",
+		chargeStartedAt = nil,
+		baseHeight = 0,
+		height = 0,
 		launchedAt = 0,
 		flight = 0,
-		bouncePoints = 0,
-		forks = 0,
-		golden = rng:NextNumber() < Config.GOLDEN_CHANCE,
+		crit = false,
+		goldenBounce = false,
+		overloadPending = false,
+		pot = 0,
 		combo = 0,
-		streak = 0,
-		crits = 0,
-		drops = 0,
-		lastStabAt = 0,
+		golden = rng:NextNumber() < Config.GOLDEN_CHANCE,
+		-- Counters the client watches for changes carry over between runs.
+		bounces = if previous then previous.bounces else 0,
+		pops = if previous then previous.pops else 0,
+		lastBank = if previous then previous.lastBank else 0,
+		banks = if previous then previous.banks else 0,
 	}
+end
+
+local function sockets(profile: Types.PlayerProfile): number
+	return RunLogic.sockets(RunLogic.level(profile.upgrades, "Sockets"))
 end
 
 local function sendState(player: Player)
@@ -73,41 +91,38 @@ local function sendState(player: Player)
 	local snapshot: Types.StateSnapshot = {
 		juice = profile.juice,
 		upgrades = table.clone(profile.upgrades),
+		bestHeight = profile.bestHeight,
 		run = {
 			phase = run.phase,
-			bouncePoints = run.bouncePoints,
-			forks = run.forks,
-			golden = run.golden,
+			legs = profile.legs,
+			pot = run.pot,
 			combo = run.combo,
-			streak = run.streak,
-			crits = run.crits,
-			drops = run.drops,
+			bounces = run.bounces,
+			height = run.height,
+			crit = run.crit,
+			goldenBounce = run.goldenBounce,
+			golden = run.golden,
+			pops = run.pops,
+			lastBank = run.lastBank,
+			banks = run.banks,
 		},
 	}
 	stateRemote:FireClient(player, snapshot)
 
-	local juiceValue = juiceValues[player]
-	if juiceValue then
-		-- Display only. Nothing ever reads this back.
-		juiceValue.Value = math.min(profile.juice, 2 ^ 53)
+	local values = leaderValues[player]
+	if values then
+		-- Display only. Nothing ever reads these back.
+		values.juice.Value = math.min(profile.juice, 2 ^ 53)
+		values.best.Value = math.floor(profile.bestHeight)
 	end
 end
 
--- If the server's copy of the fruit has already fallen, apply the drop.
--- Returns true if a drop happened.
-local function resolveDrop(run: Run, now: number): boolean
-	if run.phase ~= "airborne" then
-		return false
-	end
-	if now - run.launchedAt <= RunLogic.dropTime(run.flight, Config.NETWORK_JITTER) then
-		return false
-	end
-	run.phase = "resting"
-	run.combo = 0
-	run.streak = 0
-	run.forks = math.floor(run.forks * Config.DROP_KEEP_FRACTION)
-	run.drops += 1
-	return true
+local function bank(profile: Types.PlayerProfile, run: Run, amount: number)
+	local juice = math.floor(amount)
+	profile.juice += juice
+	profile.totalJuiced += juice
+	run.lastBank = juice
+	run.banks += 1
 end
 
 -- A run starts only at a bounce table. Small slack for movement and lag.
@@ -129,16 +144,115 @@ local function isAtTable(player: Player): boolean
 	return false
 end
 
-local function launch(profile: Types.PlayerProfile, run: Run, now: number)
+-- Launch one bounce: roll the crit, apply boosts, add to the pot.
+local function bounce(profile: Types.PlayerProfile, run: Run, now: number)
+	local crit = rng:NextNumber()
+		< RunLogic.critChance(RunLogic.level(profile.upgrades, "CritChance"))
+	local goldenBounce = RunLogic.isGoldenBounce(run.combo)
+	local height = RunLogic.bounceHeight(run.baseHeight, crit, goldenBounce)
+
 	run.phase = "airborne"
+	run.crit = crit
+	run.goldenBounce = goldenBounce
+	run.height = height
 	run.launchedAt = now
-	run.flight = RunLogic.flightTime(RunLogic.level(profile.upgrades, "Springiness"), run.forks)
+	run.flight = RunLogic.flightTime(height)
+	run.bounces += 1
+	run.pot += RunLogic.bounceJuice(height, run.combo, crit, run.golden)
+	profile.bestHeight = math.max(profile.bestHeight, height)
+end
+
+-- The fruit lands. Rolls for a popped leg; returns true if the fruit flopped.
+local function land(profile: Types.PlayerProfile, run: Run, landing: RunLogic.Landing): boolean
+	local chance = RunLogic.popChance(
+		landing,
+		run.overloadPending,
+		run.crit,
+		RunLogic.level(profile.upgrades, "Grip")
+	)
+	run.overloadPending = false
+	if profile.legs > 0 and rng:NextNumber() < chance then
+		profile.legs -= 1
+		run.pops += 1
+	end
+	if profile.legs < Config.MIN_LEGS then
+		bank(profile, run, run.pot * Config.FLOP_KEEP_FRACTION)
+		run.pot = 0
+		run.combo = 0
+		run.phase = "flopped"
+		return true
+	end
+	return false
+end
+
+-- If nobody re-slammed in time, the server's copy of the fruit settles on the
+-- table: a hard landing, the combo resets, and the run waits for a new slam.
+-- Returns true if anything changed.
+local function resolveSettle(profile: Types.PlayerProfile, run: Run, now: number): boolean
+	if run.phase ~= "airborne" then
+		return false
+	end
+	if now - run.launchedAt <= RunLogic.settleTime(run.flight, Config.NETWORK_JITTER) then
+		return false
+	end
+	run.combo = 0
+	if not land(profile, run, "missed") then
+		run.phase = "idle"
+	end
+	return true
 end
 
 -- Remote handlers (validate first, then mutate) --------------------------------
 
-local function onBounce(player: Player, perfect: unknown)
-	if not RateLimit.allow(player, "Bounce", 6, 3) then
+local function onChargeStart(player: Player)
+	if not RateLimit.allow(player, "ChargeStart", 4, 4) then
+		return
+	end
+	local profile = PlayerData.get(player)
+	local run = runs[player]
+	if not profile or not run then
+		return
+	end
+	if resolveSettle(profile, run, os.clock()) then
+		sendState(player)
+	end
+	if run.phase == "idle" and profile.legs >= Config.MIN_LEGS then
+		run.chargeStartedAt = os.clock()
+	end
+end
+
+local function onSlam(player: Player)
+	if not RateLimit.allow(player, "Slam", 4, 4) then
+		return
+	end
+	local profile = PlayerData.get(player)
+	local run = runs[player]
+	if not profile or not run then
+		return
+	end
+	local startedAt = run.chargeStartedAt
+	run.chargeStartedAt = nil
+	local now = os.clock()
+	if not startedAt or run.phase ~= "idle" or profile.legs < Config.MIN_LEGS then
+		return
+	end
+	local held = now - startedAt
+	if held > MAX_CHARGE_HOLD or not isAtTable(player) then
+		sendState(player)
+		return
+	end
+
+	-- The server times the hold itself; the client never says how charged it was.
+	local charge = RunLogic.chargeFromHold(held)
+	run.baseHeight = RunLogic.slamHeight(charge, RunLogic.level(profile.upgrades, "LegMaterial"))
+	run.overloadPending = RunLogic.isOverload(charge)
+	run.combo = 0
+	bounce(profile, run, now)
+	sendState(player)
+end
+
+local function onReslam(player: Player, perfect: unknown)
+	if not RateLimit.allow(player, "Reslam", 6, 3) then
 		return
 	end
 	if typeof(perfect) ~= "boolean" then
@@ -151,79 +265,39 @@ local function onBounce(player: Player, perfect: unknown)
 	end
 
 	local now = os.clock()
-	if resolveDrop(run, now) then
-		-- This tap was a late bounce; the fruit already fell. Tell the client.
-		sendState(player)
-		return
-	end
-
-	if run.phase == "resting" then
-		if not isAtTable(player) then
-			return
-		end
-		launch(profile, run, now)
-		sendState(player)
-		return
-	end
-
-	local result = RunLogic.classifyTap(now - run.launchedAt, run.flight, Config.NETWORK_JITTER)
-	if result == "early" or result == "late" then
-		return
-	end
-	-- The client says whether it saw a perfect tap; we accept that claim only
-	-- if our own timing (with jitter slack) also calls it perfect.
-	local isPerfect = perfect and result == "perfect"
-	run.combo = if isPerfect then run.combo + 1 else 0
-	local crit = rng:NextNumber()
-		< RunLogic.critChance(RunLogic.level(profile.upgrades, "CritChance"))
-	if crit then
-		run.crits += 1
-	end
-	run.bouncePoints += RunLogic.bouncePoints(isPerfect, run.combo, crit)
-
-	run.streak += 1
-	if table.find(Config.STREAK_BONUS_FORKS_AT, run.streak) then
-		local quiver = RunLogic.quiverSize(RunLogic.level(profile.upgrades, "Quiver"))
-		if run.forks < quiver then
-			run.forks += 1
-		end
-	end
-	launch(profile, run, now)
-	sendState(player)
-end
-
-local function onStab(player: Player)
-	if not RateLimit.allow(player, "Stab", 8, 3) then
-		return
-	end
-	local profile = PlayerData.get(player)
-	local run = runs[player]
-	if not profile or not run then
-		return
-	end
-
-	local now = os.clock()
-	if resolveDrop(run, now) then
+	if resolveSettle(profile, run, now) then
+		-- Too late: the fruit already settled. Tell the client.
 		sendState(player)
 		return
 	end
 	if run.phase ~= "airborne" then
 		return
 	end
-	if now - run.lastStabAt < Config.STAB_COOLDOWN * 0.8 then
-		return
-	end
-	if run.forks >= RunLogic.quiverSize(RunLogic.level(profile.upgrades, "Quiver")) then
-		return
-	end
 
-	run.forks += 1
-	run.lastStabAt = now
+	local sweet = RunLogic.sweetSpot(
+		RunLogic.level(profile.upgrades, "SweetSpot"),
+		profile.legs,
+		sockets(profile)
+	)
+	local result =
+		RunLogic.classifyTap(now - run.launchedAt, run.flight, sweet, Config.NETWORK_JITTER)
+	if result == "early" or result == "late" then
+		return
+	end
+	-- The client says whether it saw a perfect tap; we accept that claim only
+	-- if our own timing (with jitter slack) also calls it perfect.
+	local isPerfect = perfect and result == "perfect"
+	if land(profile, run, if isPerfect then "perfect" else "good") then
+		sendState(player)
+		return
+	end
+	run.combo = if isPerfect then run.combo + 1 else 0
+	bounce(profile, run, now)
 	sendState(player)
 end
 
-local function onJuiceIt(player: Player)
-	if not RateLimit.allow(player, "JuiceIt", 2, 2) then
+local function onCatch(player: Player)
+	if not RateLimit.allow(player, "Catch", 2, 2) then
 		return
 	end
 	local profile = PlayerData.get(player)
@@ -231,25 +305,39 @@ local function onJuiceIt(player: Player)
 	if not profile or not run then
 		return
 	end
-
-	resolveDrop(run, os.clock())
-	if run.bouncePoints == 0 and run.forks == 0 then
-		-- Nothing to juice. Also stops rerolling for a golden fruit for free.
+	resolveSettle(profile, run, os.clock())
+	if run.phase == "flopped" or run.pot <= 0 then
+		sendState(player)
 		return
 	end
+	bank(profile, run, run.pot)
+	runs[player] = newRun(run)
+	sendState(player)
+end
 
-	local payout = RunLogic.payout(
-		run.bouncePoints,
-		run.forks,
-		RunLogic.level(profile.upgrades, "ForkMaterial"),
-		run.golden
-	)
-	profile.juice += payout
-	profile.totalJuiced += payout
-	profile.bestPayout = math.max(profile.bestPayout, payout)
-
-	local fresh = newRun()
-	runs[player] = fresh
+local function onRepair(player: Player)
+	if not RateLimit.allow(player, "Repair", 2, 2) then
+		return
+	end
+	local profile = PlayerData.get(player)
+	local run = runs[player]
+	if not profile or not run then
+		return
+	end
+	resolveSettle(profile, run, os.clock())
+	if run.phase == "airborne" then
+		return
+	end
+	local missing = sockets(profile) - profile.legs
+	if missing <= 0 then
+		return
+	end
+	-- Pay what you can; a broke player still gets their legs back.
+	profile.juice -= math.min(profile.juice, RunLogic.repairCost(missing))
+	profile.legs = sockets(profile)
+	if run.phase == "flopped" then
+		runs[player] = newRun(run)
+	end
 	sendState(player)
 end
 
@@ -275,8 +363,11 @@ local function onBuyUpgrade(player: Player, id: unknown)
 		return
 	end
 
+	local socketsBefore = sockets(profile)
 	profile.juice -= cost
 	profile.upgrades[id] = level + 1
+	-- New sockets come with legs in them.
+	profile.legs += sockets(profile) - socketsBefore
 	sendState(player)
 end
 
@@ -285,14 +376,16 @@ end
 local function onProfileLoaded(player: Player, _profile: Types.PlayerProfile)
 	local leaderstats = Instance.new("Folder")
 	leaderstats.Name = "leaderstats"
-	local juiceValue = Instance.new("IntValue")
-	juiceValue.Name = "Juice"
-	juiceValue.Parent = leaderstats
+	local juice = Instance.new("IntValue")
+	juice.Name = "Juice"
+	juice.Parent = leaderstats
+	local best = Instance.new("IntValue")
+	best.Name = "Best Bounce"
+	best.Parent = leaderstats
 	leaderstats.Parent = player
-	juiceValues[player] = juiceValue
+	leaderValues[player] = { juice = juice, best = best }
 
-	local run = newRun()
-	runs[player] = run
+	runs[player] = newRun(nil)
 	sendState(player)
 end
 
@@ -318,14 +411,17 @@ function FruitRun.setAllUpgrades(player: Player, toMax: boolean)
 	for id, def in Config.UPGRADES :: any do
 		profile.upgrades[id] = if toMax then def.maxLevel else nil
 	end
+	profile.legs = sockets(profile)
 	sendState(player)
 end
 
 function FruitRun.init()
 	stateRemote = Net.event("StateSnapshot")
-	Net.event("Bounce").OnServerEvent:Connect(onBounce)
-	Net.event("Stab").OnServerEvent:Connect(onStab)
-	Net.event("JuiceIt").OnServerEvent:Connect(onJuiceIt)
+	Net.event("ChargeStart").OnServerEvent:Connect(onChargeStart)
+	Net.event("Slam").OnServerEvent:Connect(onSlam)
+	Net.event("Reslam").OnServerEvent:Connect(onReslam)
+	Net.event("Catch").OnServerEvent:Connect(onCatch)
+	Net.event("Repair").OnServerEvent:Connect(onRepair)
 	Net.event("BuyUpgrade").OnServerEvent:Connect(onBuyUpgrade)
 	PlayerData.ProfileLoaded:Connect(onProfileLoaded)
 end
@@ -333,15 +429,16 @@ end
 function FruitRun.start()
 	Players.PlayerRemoving:Connect(function(player)
 		runs[player] = nil
-		juiceValues[player] = nil
+		leaderValues[player] = nil
 	end)
 
-	-- Catch drops for players who simply stop tapping.
+	-- Settle fruit for players who simply stop tapping.
 	while true do
-		task.wait(DROP_CHECK_INTERVAL)
+		task.wait(SETTLE_CHECK_INTERVAL)
 		local now = os.clock()
 		for player, run in runs do
-			if resolveDrop(run, now) then
+			local profile = PlayerData.get(player)
+			if profile and resolveSettle(profile, run, now) then
 				sendState(player)
 			end
 		end

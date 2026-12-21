@@ -2,7 +2,7 @@
 -- Shared type definitions. Types that cross the client/server boundary
 -- (remote payloads, profile schema) live here so both sides agree.
 
-export type UpgradeId = "ForkMaterial" | "Quiver" | "Springiness" | "CritChance"
+export type UpgradeId = "LegMaterial" | "Sockets" | "Grip" | "SweetSpot" | "CritChance"
 
 -- Upgrade levels by id. Missing ids mean level 0.
 export type UpgradeLevels = { [string]: number }
@@ -12,32 +12,39 @@ export type PlayerProfile = {
 	version: number,
 	juice: number,
 	upgrades: UpgradeLevels,
+	legs: number, -- legs still on the bouncer (popped legs stay off until repaired)
 	totalJuiced: number,
-	bestPayout: number,
+	bestHeight: number,
 }
 
--- "resting": on the fork bed, the next tap launches it.
--- "airborne": in flight, the next tap near landing bounces it; a tap on the fruit throws a fork.
-export type RunPhase = "resting" | "airborne"
+-- "idle": on the table, hold Slam to start bouncing.
+-- "airborne": in flight; tap as it lands to re-slam.
+-- "flopped": fewer than MIN_LEGS legs; repair to play again.
+export type RunPhase = "idle" | "airborne" | "flopped"
+
+export type TapResult = "early" | "good" | "perfect" | "late"
 
 export type RunSnapshot = {
 	phase: RunPhase,
-	bouncePoints: number, -- may be fractional with combos; payouts round down
-	forks: number,
-	golden: boolean,
-	combo: number, -- perfect bounces in a row
-	streak: number, -- bounces since the last launch from rest
-	crits: number, -- crit bounces this run (lets the client spot a new crit)
-	drops: number, -- times this run has dropped (lets the client spot a drop)
+	legs: number,
+	pot: number, -- may be fractional; banking rounds down
+	combo: number, -- perfect re-slams in a row
+	bounces: number, -- total bounces this session (lets the client match server heights)
+	height: number, -- height of the current bounce, after crit and Golden Bounce boosts
+	crit: boolean, -- the current bounce is a crit
+	goldenBounce: boolean, -- the current bounce is a Golden Bounce
+	golden: boolean, -- golden fruit this run
+	pops: number, -- legs popped so far (lets the client spot a new pop)
+	lastBank: number, -- Juice from the last Catch or flop
+	banks: number, -- how many times this player has banked (lets the client spot a bank)
 }
 
 -- What the server sends the client to render. The client never sends this back.
 export type StateSnapshot = {
 	juice: number,
 	upgrades: UpgradeLevels,
+	bestHeight: number,
 	run: RunSnapshot,
 }
-
-export type TapResult = "early" | "good" | "perfect" | "late"
 
 return nil

@@ -9,7 +9,16 @@ local Signal = require(ReplicatedStorage.Shared.Util.Signal)
 local Types = require(ReplicatedStorage.Shared.Types)
 
 -- Feedback kinds the HUD knows how to show.
-export type FeedbackKind = "perfect" | "good" | "stab" | "full" | "drop" | "noTable"
+export type FeedbackKind =
+	"perfect"
+	| "good"
+	| "crit"
+	| "goldenBounce"
+	| "pop"
+	| "flop"
+	| "settle"
+	| "noTable"
+	| "needRepair"
 
 local ClientState = {}
 
